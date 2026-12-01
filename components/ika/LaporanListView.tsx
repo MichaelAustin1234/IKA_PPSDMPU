@@ -79,6 +79,8 @@ export function LaporanListView({
   // Modal Tolak Cepat (dari tombol "Tolak" di tabel utama — tetap mendukung catatan global)
   const [rejectModalLaporan, setRejectModalLaporan] = useState<Laporan | null>(null);
   const [rejectCatatan, setRejectCatatan] = useState<string>('');
+  const [pageFeedback, setPageFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const canReview =
     currentProfile.role === 'ADMIN_PUSAT' || currentProfile.role === 'SUPER_ADMIN';
@@ -90,10 +92,17 @@ export function LaporanListView({
     rejectedItems?: RejectedItemNote[]
   ) => {
     setActionLoading(laporanId);
+    setPageFeedback(null);
+    setModalError(null);
     try {
       const res = await reviewLaporanAction(laporanId, status, catatan, rejectedItems);
       if (!res.success) {
-        alert(res.error || 'Gagal memperbarui status laporan');
+        const errText = res.error || 'Gagal memperbarui status laporan';
+        if (reviewModalLaporan?.id === laporanId) {
+          setModalError(errText);
+        } else {
+          setPageFeedback({ type: 'error', text: errText });
+        }
         return;
       }
 
@@ -101,14 +110,23 @@ export function LaporanListView({
         setReviewModalLaporan(null);
         setFlaggedRejections({});
         setReviewGlobalNote('');
+        setModalError(null);
       }
       if (rejectModalLaporan?.id === laporanId) {
         setRejectModalLaporan(null);
         setRejectCatatan('');
       }
+      setPageFeedback({
+        type: 'success',
+        text:
+          status === 'APPROVED'
+            ? 'Laporan berhasil disetujui dan masuk ke perhitungan status Approved.'
+            : 'Penolakan laporan dan catatan revisi berhasil dikirim ke Admin UPT.',
+      });
       router.refresh();
     } catch (err) {
       console.error('Gagal memperbarui status laporan:', err);
+      setPageFeedback({ type: 'error', text: 'Terjadi kesalahan jaringan saat memproses verifikasi.' });
     } finally {
       setActionLoading(null);
     }
@@ -118,6 +136,7 @@ export function LaporanListView({
     setReviewModalLaporan(lap);
     setFlaggedRejections({});
     setReviewGlobalNote('');
+    setModalError(null);
     setLoadingItems(true);
     try {
       const supabase = createClient();
@@ -157,16 +176,19 @@ export function LaporanListView({
 
   const submitPerItemRejection = () => {
     if (!reviewModalLaporan) return;
+    setModalError(null);
     const flaggedEntries = Object.entries(flaggedRejections);
     if (flaggedEntries.length === 0) {
-      alert('Pilih minimal satu indikator yang ingin ditolak terlebih dahulu.');
+      setModalError('Pilih minimal satu indikator yang ingin ditolak terlebih dahulu.');
       return;
     }
 
     // Pastikan setiap indikator yang ditandai memiliki catatan agar Admin UPT jelas harus memperbaiki apa
     const missingNote = flaggedEntries.some(([, note]) => note.trim() === '');
     if (missingNote && reviewGlobalNote.trim() === '') {
-      alert('Mohon isi catatan penolakan pada setiap indikator yang ditandai (atau isi catatan umum).');
+      setModalError(
+        'Mohon isi catatan penolakan pada setiap indikator yang ditandai (atau isi catatan ringkasan tambahan di bawah).'
+      );
       return;
     }
 
@@ -255,6 +277,34 @@ export function LaporanListView({
           </div>
         )}
       </div>
+
+      {/* Inline Feedback Banner (pengganti browser alert) */}
+      {pageFeedback && (
+        <div
+          className={`p-3.5 rounded-xl text-xs flex items-center justify-between gap-2 border ${
+            pageFeedback.type === 'success'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+              : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {pageFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+            )}
+            <span>{pageFeedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPageFeedback(null)}
+            className="p-1 rounded-md opacity-70 hover:opacity-100"
+            aria-label="Tutup notifikasi"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Table Laporan */}
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -388,6 +438,21 @@ export function LaporanListView({
 
             {/* Modal Body */}
             <div className="p-4 overflow-y-auto flex-1 space-y-4">
+              {modalError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                    <span>{modalError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalError(null)}
+                    className="p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-900"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               {loadingItems ? (
                 <div className="py-8 text-center text-xs text-slate-400">
                   Memuat rincian data...

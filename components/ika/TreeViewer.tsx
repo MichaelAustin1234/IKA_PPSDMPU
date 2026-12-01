@@ -17,6 +17,9 @@ import {
   Plus,
   Pencil,
   RefreshCw,
+  Search,
+  ChevronsDownUp,
+  ChevronsUpDown,
 } from 'lucide-react';
 import {
   updateNodeParametersAction,
@@ -36,11 +39,22 @@ interface TreeNodeProps {
   node: IndikatorNode;
   level: number;
   isSuperAdmin: boolean;
+  expandedIds: Set<string>;
+  isSearching: boolean;
+  onToggleExpand: (nodeId: string) => void;
   onEditParams: (node: IndikatorNode) => void;
 }
 
-function TreeNodeItem({ node, level, isSuperAdmin, onEditParams }: TreeNodeProps) {
-  const [expanded, setExpanded] = useState(level < 2);
+function TreeNodeItem({
+  node,
+  level,
+  isSuperAdmin,
+  expandedIds,
+  isSearching,
+  onToggleExpand,
+  onEditParams,
+}: TreeNodeProps) {
+  const expanded = isSearching ? true : expandedIds.has(node.id);
   const hasChildren = node.children && node.children.length > 0;
   const metode = resolveMetodeAgregasi(node);
 
@@ -95,7 +109,8 @@ function TreeNodeItem({ node, level, isSuperAdmin, onEditParams }: TreeNodeProps
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {hasChildren ? (
             <button
-              onClick={() => setExpanded(!expanded)}
+              type="button"
+              onClick={() => onToggleExpand(node.id)}
               className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
               aria-label="Toggle node"
             >
@@ -167,6 +182,9 @@ function TreeNodeItem({ node, level, isSuperAdmin, onEditParams }: TreeNodeProps
               node={child}
               level={level + 1}
               isSuperAdmin={isSuperAdmin}
+              expandedIds={expandedIds}
+              isSearching={isSearching}
+              onToggleExpand={onToggleExpand}
               onEditParams={onEditParams}
             />
           ))}
@@ -189,6 +207,10 @@ export function TreeViewer({
 }: TreeViewerProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<'POHON' | 'PREDIKAT'>('POHON');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(
+    () => new Set(nodes.filter((n) => n.level === 'SKA' || n.level === 'IKA').map((n) => n.id))
+  );
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -233,6 +255,55 @@ export function TreeViewer({
 
     return roots;
   }, [nodes]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+
+  // Saring pohon berdasarkan pencarian kode/nama (pertahankan seluruh cabang induk dari node yang cocok)
+  const { visibleRoots, matchedCount } = useMemo(() => {
+    if (!isSearching) {
+      return { visibleRoots: rootNodes, matchedCount: nodes.length };
+    }
+
+    let count = 0;
+    function filterBranch(node: IndikatorNode): IndikatorNode | null {
+      const selfMatch =
+        node.kode.toLowerCase().includes(normalizedQuery) ||
+        node.nama.toLowerCase().includes(normalizedQuery);
+      const filteredChildren = (node.children || [])
+        .map(filterBranch)
+        .filter((c): c is IndikatorNode => c !== null);
+
+      if (selfMatch) count += 1;
+      if (selfMatch || filteredChildren.length > 0) {
+        return { ...node, children: filteredChildren };
+      }
+      return null;
+    }
+
+    const filtered = rootNodes
+      .map(filterBranch)
+      .filter((r): r is IndikatorNode => r !== null);
+    return { visibleRoots: filtered, matchedCount: count };
+  }, [rootNodes, nodes.length, isSearching, normalizedQuery]);
+
+  const handleToggleExpand = (nodeId: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  };
+
+  const handleExpandAll = () => {
+    const parentIds = new Set(nodes.filter((n) => n.level !== 'LEAF').map((n) => n.id));
+    setExpandedIds(parentIds);
+  };
+
+  const handleCollapseAll = () => {
+    setExpandedIds(new Set());
+  };
 
   const openEditParamModal = (node: IndikatorNode) => {
     setEditingNode(node);
@@ -451,16 +522,73 @@ export function TreeViewer({
             )}
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/40">
-            {rootNodes.map((root) => (
-              <TreeNodeItem
-                key={root.id}
-                node={root}
-                level={0}
-                isSuperAdmin={isSuperAdmin}
-                onEditParams={openEditParamModal}
+          {/* Search & Buka/Tutup Semua Toolbar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari kode atau nama indikator (mis. IKA.04.B, Dosen, Akreditasi)..."
+                className="w-full pl-8 pr-8 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
               />
-            ))}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Hapus pencarian"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isSearching && (
+                <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 mr-1">
+                  {matchedCount} cocok
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold transition-colors"
+              >
+                <ChevronsUpDown className="w-3.5 h-3.5" />
+                Buka Semua
+              </button>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold transition-colors"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+                Tutup Semua
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/40">
+            {visibleRoots.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Tidak ada indikator yang cocok dengan kata kunci &ldquo;{searchQuery}&rdquo;.
+              </div>
+            ) : (
+              visibleRoots.map((root) => (
+                <TreeNodeItem
+                  key={root.id}
+                  node={root}
+                  level={0}
+                  isSuperAdmin={isSuperAdmin}
+                  expandedIds={expandedIds}
+                  isSearching={isSearching}
+                  onToggleExpand={handleToggleExpand}
+                  onEditParams={openEditParamModal}
+                />
+              ))
+            )}
           </div>
         </div>
       )}

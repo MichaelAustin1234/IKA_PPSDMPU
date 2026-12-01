@@ -28,6 +28,7 @@ import {
   Clock,
   Layers,
   Users,
+  Printer,
 } from 'lucide-react';
 import type { Upt, Periode, Profile } from '@/lib/types';
 import {
@@ -305,8 +306,8 @@ export function DashboardView({
           </p>
         </div>
 
-        {/* Filter Controls (1 baris rapi di desktop) */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+        {/* Filter Controls (1 baris rapi di desktop, disembunyikan saat cetak PDF) */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 print:hidden">
           {currentProfile.role !== 'ADMIN_UPT' && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs shadow-2xs">
               <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -352,6 +353,17 @@ export function DashboardView({
               Hanya Approved ({totalApproved})
             </button>
           </div>
+
+          {/* Tombol Cetak / Simpan PDF (§19.5) */}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors shadow-2xs whitespace-nowrap"
+            title="Cetak atau Simpan Ringkasan Dashboard sebagai PDF"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Cetak / PDF</span>
+          </button>
         </div>
       </div>
 

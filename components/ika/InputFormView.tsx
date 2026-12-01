@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { submitLaporanAction } from '@/app/actions/laporan';
@@ -163,9 +163,21 @@ export function InputFormView({
 
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  // Peringatan browser jika pengguna menutup/refresh tab saat masih ada perubahan belum disimpan
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   // Jika ada indikator ditolak, otomatis buka tab IKA pertama yang berisi indikator ditolak
   const defaultTab =
@@ -235,6 +247,7 @@ export function InputFormView({
     val: string
   ) => {
     markConfirmed(nodeId);
+    setHasUnsavedChanges(true);
 
     if (field === 'nilai_angka') {
       let parsedNumber: number | null = null;
@@ -309,6 +322,7 @@ export function InputFormView({
         }
 
         setInheritedIds(new Set());
+        setHasUnsavedChanges(false);
         setStatusMsg({
           type: 'success',
           text: isLaporanRejected
@@ -385,6 +399,7 @@ export function InputFormView({
       }
 
       setInheritedIds(new Set());
+      setHasUnsavedChanges(false);
       setStatusMsg({
         type: 'success',
         text: hasItemLevelRejections
@@ -455,7 +470,13 @@ export function InputFormView({
           </div>
 
           {!isReadOnly && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {hasUnsavedChanges && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Belum disimpan
+                </span>
+              )}
               <button
                 onClick={() => handleSave(false)}
                 disabled={saving || submitting}

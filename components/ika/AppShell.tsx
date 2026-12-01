@@ -17,16 +17,16 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="flex h-screen h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
-      {/* Desktop Sidebar (hidden on mobile, visible md+) */}
-      <div className="hidden md:flex h-full shrink-0">
+    <div className="flex h-screen h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950 print:h-auto print:overflow-visible print:bg-white">
+      {/* Desktop Sidebar (hidden on mobile & print, visible md+) */}
+      <div className="hidden md:flex h-full shrink-0 print:hidden">
         <Sidebar profile={profile} activePeriode={activePeriode} />
       </div>
 
       {/* Mobile Drawer Backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs md:hidden print:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
@@ -34,7 +34,7 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
       {/* Mobile Sliding Drawer */}
       <div
         aria-hidden={!mobileOpen}
-        className={`fixed inset-y-0 left-0 z-50 transform md:hidden transition-transform duration-300 ease-in-out ${
+        className={`fixed inset-y-0 left-0 z-50 transform md:hidden print:hidden transition-transform duration-300 ease-in-out ${
           mobileOpen
             ? 'translate-x-0 visible'
             : '-translate-x-full invisible pointer-events-none'
@@ -60,9 +60,9 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto overscroll-y-contain">
+      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto overscroll-y-contain print:overflow-visible">
         {/* Desktop Topbar */}
-        <header className="hidden md:flex items-center justify-between px-8 h-14 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs border-b border-slate-200/60 dark:border-slate-800/60 shrink-0 sticky top-0 z-10">
+        <header className="hidden md:flex print:hidden items-center justify-between px-8 h-14 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs border-b border-slate-200/60 dark:border-slate-800/60 shrink-0 sticky top-0 z-10">
           <div className="flex items-center gap-2.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -75,7 +75,7 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
         </header>
 
         {/* Mobile Topbar */}
-        <header className="md:hidden flex items-center justify-between px-4 h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <header className="md:hidden print:hidden flex items-center justify-between px-4 h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setMobileOpen(true)}
