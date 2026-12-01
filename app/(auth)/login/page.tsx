@@ -17,6 +17,7 @@ import {
   Layers,
   Building2,
   TrendingUp,
+  ChevronDown,
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ika/ThemeToggle';
 
@@ -192,7 +193,7 @@ export default function LoginPage() {
           </h1>
 
           <p className="text-xs xl:text-sm text-slate-300 leading-relaxed mb-5">
-            Platform digital terintegrasi untuk pelaporan, normalisasi data, dan kalkulasi otomatis 6 Indikator Kinerja Antara (IKA) bagi 8 UPT Pendidikan & Pelatihan Perhubungan Udara.
+            Platform digital terintegrasi untuk pelaporan, normalisasi data, dan kalkulasi otomatis 6 Indikator Kinerja Antara (IKA) bagi seluruh UPT Pendidikan &amp; Pelatihan Perhubungan Udara.
           </p>
 
           {/* 3 Value Highlights */}
@@ -204,7 +205,7 @@ export default function LoginPage() {
               <div>
                 <h4 className="text-xs font-bold text-white">Hierarki Pohon Indikator Dinamis</h4>
                 <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
-                  Mendukung kedalaman bertingkat (SKA → IKA → Komponen → Sub → Leaf Node) standar Renstra 2025–2029.
+                  Mendukung kedalaman bertingkat (SKA → IKA → Komponen → Sub → Leaf Node) standar Renstra&nbsp;2025&#8209;2029.
                 </p>
               </div>
             </div>
@@ -214,9 +215,9 @@ export default function LoginPage() {
                 <Building2 className="w-3.5 h-3.5" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-white">Integrasi 8 Satker Kampus & Balai</h4>
+                <h4 className="text-xs font-bold text-white">Integrasi Seluruh Satker Kampus &amp; Balai</h4>
                 <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
-                  PPI Curug, Poltekbang Surabaya, Medan, Makassar, Palembang, Jayapura, API Banyuwangi, dan BP3 Curug.
+                  Mendukung seluruh Politeknik, Akademi, dan Balai Diklat binaan PPSDMPU secara fleksibel &amp; terintegrasi.
                 </p>
               </div>
             </div>
@@ -388,7 +389,7 @@ export default function LoginPage() {
                   id="periode"
                   value={selectedPeriode}
                   onChange={(e) => setSelectedPeriode(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-transparent font-medium transition-all cursor-pointer"
+                  className="w-full appearance-none pl-10 pr-10 py-2 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-transparent font-medium transition-all cursor-pointer"
                 >
                   {periodeList.map((p) => (
                     <option key={p.id} value={`${p.tahun}-Q${p.triwulan}`}>
@@ -396,6 +397,9 @@ export default function LoginPage() {
                     </option>
                   ))}
                 </select>
+                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+                  <ChevronDown className="w-4 h-4" />
+                </div>
               </div>
               <p className="text-[10.5px] text-slate-400 dark:text-slate-500 mt-1">
                 Default: TW aktif saat ini. Anda dapat memilih triwulan lampau untuk melihat arsip data.
@@ -423,7 +427,7 @@ export default function LoginPage() {
           <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80">
             <div className="flex items-center gap-2 text-slate-400 text-[10.5px]">
               <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>Akses resmi untuk Admin 8 UPT, Admin Pusat, Super Admin, dan Pimpinan.</span>
+              <span>Akses resmi untuk Admin UPT, Admin Pusat, Super Admin, dan Pimpinan.</span>
             </div>
           </div>
         </div>
