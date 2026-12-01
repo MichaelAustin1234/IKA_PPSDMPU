@@ -33,8 +33,11 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
 
       {/* Mobile Sliding Drawer */}
       <div
+        aria-hidden={!mobileOpen}
         className={`fixed inset-y-0 left-0 z-50 transform md:hidden transition-transform duration-300 ease-in-out ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+          mobileOpen
+            ? 'translate-x-0 visible'
+            : '-translate-x-full invisible pointer-events-none'
         }`}
       >
         <div className="relative h-full flex">
@@ -43,13 +46,16 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
             activePeriode={activePeriode}
             onCloseMobile={() => setMobileOpen(false)}
           />
-          <button
-            onClick={() => setMobileOpen(false)}
-            className="absolute top-4 -right-12 p-2 rounded-lg bg-white/80 dark:bg-slate-900/80 text-slate-700 dark:text-slate-200"
-            aria-label="Tutup Menu"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {mobileOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              className="absolute top-3.5 -right-12 p-2 rounded-xl bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 shadow-md border border-slate-200/80 dark:border-slate-700/80"
+              aria-label="Tutup Menu"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
       </div>
 
