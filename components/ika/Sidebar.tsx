@@ -69,6 +69,12 @@ export function Sidebar({ profile, activePeriode = '2026-Q2', onCloseMobile }: S
       roles: ['SUPER_ADMIN'],
     },
     {
+      label: 'Manajemen Balai / UPT',
+      href: '/upt',
+      icon: Building2,
+      roles: ['SUPER_ADMIN'],
+    },
+    {
       label: 'Pengaturan Periode',
       href: '/periode',
       icon: CalendarClock,

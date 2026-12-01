@@ -7,6 +7,7 @@ export interface Upt {
   id: string;
   kode: string;
   nama: string;
+  aktif?: boolean;
 }
 
 export interface Profile {
@@ -41,11 +42,15 @@ export interface IndikatorNode {
   children?: IndikatorNode[];
 }
 
+export type SkemaAkreditasi = 'LAMA' | 'BARU';
+
 export interface PredikatKonversi {
   id: string;
   jenis: string;
   predikat: string;
   skor: number;
+  skema?: SkemaAkreditasi;
+  aktif?: boolean;
 }
 
 export interface Periode {

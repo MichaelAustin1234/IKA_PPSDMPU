@@ -3,7 +3,8 @@
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
 import { recordAuditLog } from '@/lib/audit';
-import type { UserRole } from '@/lib/types';
+import { validasiTotalBobot } from '@/lib/ika/calculations';
+import type { UserRole, MetodeAgregasi, SkemaAkreditasi } from '@/lib/types';
 
 async function verifySuperAdmin() {
   const supabase = await createClient();
@@ -338,6 +339,406 @@ export async function createPeriodeAction(
     return { success: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Terjadi kesalahan sistem';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================================
+// TAHAP 5 (§20.5): MANAJEMEN BALAI/UPT, KEBIJAKAN AKREDITASI, & PARAMETER OPSI A
+// ============================================================================
+
+export async function createUptAction(payload: {
+  kode: string;
+  nama: string;
+  cloneFromUptId?: string | null;
+}) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    const kode = payload.kode.trim().toUpperCase().replace(/\s+/g, '_');
+    const nama = payload.nama.trim();
+
+    if (!kode || !nama) {
+      return { success: false, error: 'Kode dan Nama Balai/UPT wajib diisi.' };
+    }
+
+    const adminClient = createAdminClient();
+    const { data: newUpt, error } = await adminClient
+      .from('upt')
+      .insert({ kode, nama, aktif: true })
+      .select('id, kode, nama')
+      .single();
+
+    if (error) return { success: false, error: error.message };
+
+    // Salin pola keterberlakuan indikator (node_upt) dari UPT acuan jika dipilih
+    let clonedCount = 0;
+    if (payload.cloneFromUptId && newUpt?.id) {
+      const { data: sourceMappings } = await adminClient
+        .from('node_upt')
+        .select('node_id')
+        .eq('upt_id', payload.cloneFromUptId)
+        .eq('berlaku', true);
+
+      if (sourceMappings && sourceMappings.length > 0) {
+        const rows = sourceMappings.map((m) => ({
+          node_id: m.node_id,
+          upt_id: newUpt.id,
+          berlaku: true,
+        }));
+        const { error: mapErr } = await adminClient.from('node_upt').insert(rows);
+        if (!mapErr) clonedCount = rows.length;
+      }
+    }
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'CREATE_UPT',
+      targetType: 'UPT',
+      targetId: newUpt.id,
+      keterangan: `Super Admin menambahkan Balai/UPT baru ${kode} - ${nama} (${clonedCount} indikator disalin)`,
+      detail: { kode, nama, cloneFromUptId: payload.cloneFromUptId || null, clonedCount },
+    });
+
+    revalidatePath('/upt');
+    revalidatePath('/users');
+    revalidatePath('/dashboard');
+    revalidatePath('/audit-log');
+    return { success: true, uptId: newUpt.id, clonedCount };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal menambah Balai/UPT';
+    return { success: false, error: message };
+  }
+}
+
+export async function updateUptAction(payload: {
+  id: string;
+  kode: string;
+  nama: string;
+  aktif: boolean;
+}) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    const kode = payload.kode.trim().toUpperCase().replace(/\s+/g, '_');
+    const nama = payload.nama.trim();
+
+    if (!kode || !nama) {
+      return { success: false, error: 'Kode dan Nama Balai/UPT wajib diisi.' };
+    }
+
+    const adminClient = createAdminClient();
+    const { error } = await adminClient
+      .from('upt')
+      .update({ kode, nama, aktif: payload.aktif })
+      .eq('id', payload.id);
+
+    if (error) return { success: false, error: error.message };
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'UPDATE_UPT',
+      targetType: 'UPT',
+      targetId: payload.id,
+      keterangan: `Super Admin memperbarui Balai/UPT ${kode} - ${nama} (Aktif: ${payload.aktif ? 'Ya' : 'Tidak'})`,
+      detail: { kode, nama, aktif: payload.aktif },
+    });
+
+    revalidatePath('/upt');
+    revalidatePath('/users');
+    revalidatePath('/dashboard');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal memperbarui Balai/UPT';
+    return { success: false, error: message };
+  }
+}
+
+export async function saveNodeUptMappingAction(payload: {
+  uptId: string;
+  uptKode: string;
+  activeNodeIds: string[];
+}) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    const adminClient = createAdminClient();
+
+    // Hapus mapping lama untuk UPT ini lalu simpan mapping berlaku = true terbaru
+    const { error: delErr } = await adminClient
+      .from('node_upt')
+      .delete()
+      .eq('upt_id', payload.uptId);
+
+    if (delErr) return { success: false, error: delErr.message };
+
+    if (payload.activeNodeIds.length > 0) {
+      const uniqueIds = Array.from(new Set(payload.activeNodeIds));
+      const rows = uniqueIds.map((nodeId) => ({
+        node_id: nodeId,
+        upt_id: payload.uptId,
+        berlaku: true,
+      }));
+      const { error: insErr } = await adminClient.from('node_upt').insert(rows);
+      if (insErr) return { success: false, error: insErr.message };
+    }
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'UPDATE_NODE_UPT',
+      targetType: 'UPT',
+      targetId: payload.uptId,
+      keterangan: `Super Admin memperbarui mapping indikator berlaku untuk ${payload.uptKode} (${payload.activeNodeIds.length} indikator aktif)`,
+      detail: { uptKode: payload.uptKode, activeCount: payload.activeNodeIds.length },
+    });
+
+    revalidatePath('/upt');
+    revalidatePath('/input');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal menyimpan mapping indikator UPT';
+    return { success: false, error: message };
+  }
+}
+
+export async function updatePredikatAction(payload: {
+  id: string;
+  predikat: string;
+  skor: number;
+  aktif: boolean;
+}) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    if (!payload.predikat.trim()) {
+      return { success: false, error: 'Nama predikat wajib diisi.' };
+    }
+    if (isNaN(payload.skor) || payload.skor < 0) {
+      return { success: false, error: 'Skor konversi harus berupa angka >= 0.' };
+    }
+
+    const adminClient = createAdminClient();
+    const { error } = await adminClient
+      .from('predikat_konversi')
+      .update({
+        predikat: payload.predikat.trim(),
+        skor: payload.skor,
+        aktif: payload.aktif,
+      })
+      .eq('id', payload.id);
+
+    if (error) return { success: false, error: error.message };
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'UPDATE_PREDIKAT',
+      targetType: 'PREDIKAT',
+      targetId: payload.id,
+      keterangan: `Super Admin memperbarui predikat "${payload.predikat.trim()}" dengan skor konversi ${payload.skor}`,
+      detail: { predikat: payload.predikat.trim(), skor: payload.skor, aktif: payload.aktif },
+    });
+
+    revalidatePath('/indicators');
+    revalidatePath('/input');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal memperbarui predikat';
+    return { success: false, error: message };
+  }
+}
+
+export async function createPredikatAction(payload: {
+  predikat: string;
+  skor: number;
+  skema: SkemaAkreditasi;
+  aktif: boolean;
+}) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    if (!payload.predikat.trim()) {
+      return { success: false, error: 'Nama predikat wajib diisi.' };
+    }
+
+    const adminClient = createAdminClient();
+    const { data, error } = await adminClient
+      .from('predikat_konversi')
+      .insert({
+        jenis: 'AKREDITASI',
+        predikat: payload.predikat.trim(),
+        skor: payload.skor,
+        skema: payload.skema,
+        aktif: payload.aktif,
+      })
+      .select('id')
+      .single();
+
+    if (error) return { success: false, error: error.message };
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'CREATE_PREDIKAT',
+      targetType: 'PREDIKAT',
+      targetId: data?.id,
+      keterangan: `Super Admin menambahkan predikat akreditasi "${payload.predikat.trim()}" (Skema ${payload.skema}, Skor ${payload.skor})`,
+      detail: payload,
+    });
+
+    revalidatePath('/indicators');
+    revalidatePath('/input');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal menambah predikat';
+    return { success: false, error: message };
+  }
+}
+
+export async function switchSkemaAkreditasiAction(targetSkema: SkemaAkreditasi) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    const adminClient = createAdminClient();
+
+    const otherSkema: SkemaAkreditasi = targetSkema === 'BARU' ? 'LAMA' : 'BARU';
+
+    const [{ error: errOn }, { error: errOff }] = await Promise.all([
+      adminClient.from('predikat_konversi').update({ aktif: true }).eq('skema', targetSkema),
+      adminClient.from('predikat_konversi').update({ aktif: false }).eq('skema', otherSkema),
+    ]);
+
+    if (errOn) return { success: false, error: errOn.message };
+    if (errOff) return { success: false, error: errOff.message };
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'SWITCH_SKEMA_AKREDITASI',
+      targetType: 'PREDIKAT',
+      targetId: targetSkema,
+      keterangan: `Super Admin mengalihkan kebijakan predikat akreditasi aktif ke Skema ${targetSkema}`,
+      detail: { activeSkema: targetSkema, deactivatedSkema: otherSkema },
+    });
+
+    revalidatePath('/indicators');
+    revalidatePath('/input');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal mengalihkan skema akreditasi';
+    return { success: false, error: message };
+  }
+}
+
+export interface UpdateNodeParametersPayload {
+  nodeId: string;
+  min_nilai: number | null;
+  max_nilai: number | null;
+  max_persen: number | null;
+  cap_100: boolean;
+  metode_agregasi: MetodeAgregasi;
+  /** Pembaruan bobot untuk seluruh saudara di bawah parent yang sama (wajib total = 1.0 jika berbobot) */
+  siblingWeights?: { id: string; bobot: number }[];
+}
+
+/**
+ * Editor Parameter Formula Opsi A (AGENTS.md §2.5 & §20.5).
+ * Memvalidasi wajib total bobot seluruh anak per parent = 1,0 sebelum menyimpan.
+ */
+export async function updateNodeParametersAction(payload: UpdateNodeParametersPayload) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    const adminClient = createAdminClient();
+
+    const { data: targetNode, error: fetchErr } = await adminClient
+      .from('indikator_node')
+      .select('id, kode, nama, parent_id, bobot')
+      .eq('id', payload.nodeId)
+      .single();
+
+    if (fetchErr || !targetNode) {
+      return { success: false, error: 'Node indikator tidak ditemukan.' };
+    }
+
+    // Validasi wajib total bobot saudara = 1.0 jika ada pembobotan saudara (§2.5)
+    if (payload.siblingWeights && payload.siblingWeights.length > 0) {
+      const weights = payload.siblingWeights.map((s) => Number(s.bobot) || 0);
+      const hasAnyWeight = weights.some((w) => w > 0);
+      if (hasAnyWeight) {
+        const check = validasiTotalBobot(weights);
+        if (!check.valid) {
+          return {
+            success: false,
+            error: `Validasi bobot gagal: Total bobot seluruh anak pada induk yang sama harus tepat 1,0 (saat ini: ${check.total}).`,
+          };
+        }
+      }
+    }
+
+    // 1. Update parameter utama node terpilih
+    const { error: updErr } = await adminClient
+      .from('indikator_node')
+      .update({
+        min_nilai: payload.min_nilai,
+        max_nilai: payload.max_nilai,
+        max_persen: payload.max_persen,
+        cap_100: payload.cap_100,
+        metode_agregasi: payload.metode_agregasi,
+      })
+      .eq('id', payload.nodeId);
+
+    if (updErr) return { success: false, error: updErr.message };
+
+    // 2. Update bobot seluruh saudara secara konsisten
+    if (payload.siblingWeights && payload.siblingWeights.length > 0) {
+      await Promise.all(
+        payload.siblingWeights.map((sw) =>
+          adminClient.from('indikator_node').update({ bobot: sw.bobot }).eq('id', sw.id)
+        )
+      );
+    }
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'UPDATE_FORMULA_PARAM',
+      targetType: 'INDIKATOR_NODE',
+      targetId: payload.nodeId,
+      keterangan: `Super Admin memperbarui parameter formula node ${targetNode.kode} (${targetNode.nama})`,
+      detail: {
+        kode: targetNode.kode,
+        min_nilai: payload.min_nilai,
+        max_nilai: payload.max_nilai,
+        max_persen: payload.max_persen,
+        cap_100: payload.cap_100,
+        metode_agregasi: payload.metode_agregasi,
+        siblingWeights: payload.siblingWeights || [],
+      },
+    });
+
+    revalidatePath('/indicators');
+    revalidatePath('/dashboard');
+    revalidatePath('/input');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal memperbarui parameter indikator';
     return { success: false, error: message };
   }
 }

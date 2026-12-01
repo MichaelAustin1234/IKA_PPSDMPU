@@ -103,7 +103,9 @@ export default async function InputPeriodePage({
   const allowedNodeIds = new Set((nodeUptData ?? []).map((nu) => nu.node_id));
   const allNodes = (allNodesData as IndikatorNode[]) || [];
   const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
-  const predikatList = (predikatData as PredikatKonversi[]) || [];
+  const allPredikats = (predikatData as PredikatKonversi[]) || [];
+  // Tampilkan hanya predikat dari skema kebijakan yang sedang aktif (§20.5)
+  const predikatList = allPredikats.filter((p) => p.aktif !== false);
 
   // Ambil leaf nodes yang diinput (ANGKA atau PREDIKAT) & berlaku untuk UPT ini
   const leafNodes = allNodes
