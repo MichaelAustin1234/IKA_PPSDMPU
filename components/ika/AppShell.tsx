@@ -17,7 +17,7 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div className="flex h-screen h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* Desktop Sidebar (hidden on mobile, visible md+) */}
       <div className="hidden md:flex h-full shrink-0">
         <Sidebar profile={profile} activePeriode={activePeriode} />
@@ -54,7 +54,7 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto overscroll-y-contain">
         {/* Desktop Topbar */}
         <header className="hidden md:flex items-center justify-between px-8 h-14 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs border-b border-slate-200/60 dark:border-slate-800/60 shrink-0 sticky top-0 z-10">
           <div className="flex items-center gap-2.5">
@@ -109,7 +109,7 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 md:p-6 lg:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>

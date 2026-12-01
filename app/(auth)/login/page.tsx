@@ -117,7 +117,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="h-screen max-h-screen w-full overflow-hidden flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 select-none">
+    <div className="h-screen h-dvh max-h-dvh w-full overflow-hidden flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 select-none">
       {/* ============================================================== */}
       {/* PANEL KIRI: HERO BRANDING RESMI KEDINASAN (Desktop >= lg)      */}
       {/* ============================================================== */}
@@ -245,7 +245,7 @@ export default function LoginPage() {
       {/* ============================================================== */}
       {/* PANEL KANAN: FORMULIR AUTENTIKASI PENGGUNA                     */}
       {/* ============================================================== */}
-      <section className="w-full lg:w-1/2 xl:w-5/12 flex flex-col justify-between p-6 sm:p-8 lg:p-8 xl:p-10 relative bg-white dark:bg-slate-900 border-l border-slate-200/80 dark:border-slate-800 h-full overflow-y-auto lg:overflow-hidden">
+      <section className="w-full lg:w-1/2 xl:w-5/12 flex flex-col justify-between p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-8 lg:p-8 xl:p-10 relative bg-white dark:bg-slate-900 border-l border-slate-200/80 dark:border-slate-800 h-full overflow-y-auto lg:overflow-hidden">
         {/* Top Bar Form Panel */}
         <div className="flex items-center justify-between pb-3 shrink-0">
           {/* Logo Mobile Only */}
