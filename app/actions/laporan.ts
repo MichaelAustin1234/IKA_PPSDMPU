@@ -19,6 +19,19 @@ export interface SubmitLaporanPayload {
   values: Record<string, InputValueItem>;
 }
 
+/**
+ * Mengekstrak pesan error yang informatif baik dari Error JS standar maupun
+ * objek PostgrestError Supabase ({ message, details, hint, code }).
+ */
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = String((err as { message: unknown }).message || '').trim();
+    if (msg) return msg;
+  }
+  return fallback;
+}
+
 export async function submitLaporanAction(payload: SubmitLaporanPayload) {
   try {
     const supabase = await createClient();
@@ -58,7 +71,8 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
       return { success: false, error: 'Anda hanya memiliki hak akses untuk UPT Anda sendiri.' };
     }
 
-    // 2. Buat atau perbarui record laporan
+    // 2. Pastikan record laporan sudah ada (jika baru, buat dulu sebagai DRAFT agar atomik;
+    //    status baru diubah menjadi SUBMITTED setelah laporan_isi & hasil_hitung sukses tersimpan)
     let laporanId = payload.laporanId;
     if (!laporanId) {
       const { data: newLap, error: errLap } = await supabase
@@ -66,36 +80,28 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
         .insert({
           upt_id: payload.uptId,
           periode_id: payload.periodeId,
-          status: 'SUBMITTED',
-          submitted_at: new Date().toISOString(),
+          status: 'DRAFT',
+          submitted_at: null,
         })
         .select('id')
         .single();
 
       if (errLap) throw errLap;
       laporanId = newLap.id;
-    } else {
-      const { error: errUpdate } = await supabase
-        .from('laporan')
-        .update({
-          status: 'SUBMITTED',
-          submitted_at: new Date().toISOString(),
-          catatan: null,
-        })
-        .eq('id', laporanId);
-
-      if (errUpdate) throw errUpdate;
     }
 
     // 3. Simpan isi leaf node ke laporan_isi (termasuk keterangan analisis & masa berlaku akreditasi)
     // Saat disubmit ulang, status_review dan catatan_review direset ke 'OK' agar siap direview kembali
-    const rowsToUpsert = Object.entries(payload.values)
-      .filter(([, v]) => v.nilai_angka !== null || (v.predikat_id !== null && v.predikat_id !== ''))
-      .map(([nodeId, v]) => ({
+    const validEntries = Object.entries(payload.values).filter(
+      ([, v]) => v.nilai_angka !== null || (v.predikat_id !== null && v.predikat_id !== '')
+    );
+
+    if (validEntries.length > 0) {
+      const rowsFull = validEntries.map(([nodeId, v]) => ({
         laporan_id: laporanId,
         node_id: nodeId,
         nilai_angka: v.nilai_angka,
-        predikat_id: v.predikat_id,
+        predikat_id: v.predikat_id || null,
         keterangan: v.keterangan?.trim() || null,
         berlaku_sampai: v.berlaku_sampai || null,
         status_review: 'OK',
@@ -103,12 +109,32 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
         sumber: 'MANUAL',
       }));
 
-    if (rowsToUpsert.length > 0) {
       const { error: errIsi } = await supabase
         .from('laporan_isi')
-        .upsert(rowsToUpsert, { onConflict: 'laporan_id,node_id' });
+        .upsert(rowsFull, { onConflict: 'laporan_id,node_id' });
 
-      if (errIsi) throw errIsi;
+      if (errIsi) {
+        // Fallback aman jika migration 0013 (kolom berlaku_sampai) belum dijalankan di Supabase
+        const errMsg = extractErrorMessage(errIsi, '');
+        if (errMsg.includes('berlaku_sampai')) {
+          const rowsWithoutExpiry = validEntries.map(([nodeId, v]) => ({
+            laporan_id: laporanId,
+            node_id: nodeId,
+            nilai_angka: v.nilai_angka,
+            predikat_id: v.predikat_id || null,
+            keterangan: v.keterangan?.trim() || null,
+            status_review: 'OK',
+            catatan_review: null,
+            sumber: 'MANUAL',
+          }));
+          const { error: retryErr } = await supabase
+            .from('laporan_isi')
+            .upsert(rowsWithoutExpiry, { onConflict: 'laporan_id,node_id' });
+          if (retryErr) throw retryErr;
+        } else {
+          throw errIsi;
+        }
+      }
     }
 
     // 4. Hitung snapshot pohon secara bottom-up untuk hasil_hitung
@@ -149,7 +175,19 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
       if (errHasil) throw errHasil;
     }
 
-    // 5. Catat ke Audit Log
+    // 6. Setelah laporan_isi & hasil_hitung sukses tersimpan, barulah kunci status menjadi SUBMITTED
+    const { error: errSubmitStatus } = await supabase
+      .from('laporan')
+      .update({
+        status: 'SUBMITTED',
+        submitted_at: new Date().toISOString(),
+        catatan: null,
+      })
+      .eq('id', laporanId);
+
+    if (errSubmitStatus) throw errSubmitStatus;
+
+    // 7. Catat ke Audit Log
     const uptRaw = profile.upt as unknown;
     const uptObj = Array.isArray(uptRaw) ? uptRaw[0] : uptRaw;
     const uptKode = uptObj && typeof uptObj === 'object' && 'kode' in uptObj ? String((uptObj as { kode: unknown }).kode) : '';
@@ -171,7 +209,7 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
       },
     });
 
-    revalidatePath('/input');
+    revalidatePath('/input', 'layout');
     revalidatePath('/laporan');
     revalidatePath('/dashboard');
     revalidatePath('/audit-log');
@@ -182,7 +220,8 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
       calculatedCount: snapshotRows.length,
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Terjadi kesalahan sistem saat submit laporan.';
+    console.error('submitLaporanAction error:', err);
+    const message = extractErrorMessage(err, 'Terjadi kesalahan sistem saat submit laporan.');
     return { success: false, error: message };
   }
 }
@@ -316,12 +355,16 @@ export async function reviewLaporanAction(
     });
 
     revalidatePath('/laporan');
-    revalidatePath('/input');
+    revalidatePath('/input', 'layout');
     revalidatePath('/audit-log');
     revalidatePath('/dashboard');
     return { success: true };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Terjadi kesalahan sistem saat memproses verifikasi laporan.';
+    console.error('reviewLaporanAction error:', err);
+    const message = extractErrorMessage(
+      err,
+      'Terjadi kesalahan sistem saat memproses verifikasi laporan.'
+    );
     return { success: false, error: message };
   }
 }

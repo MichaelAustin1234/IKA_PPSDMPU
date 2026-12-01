@@ -395,7 +395,24 @@ export function InputFormView({
           .from('laporan_isi')
           .upsert(rowsToUpsert, { onConflict: 'laporan_id,node_id' });
 
-        if (errIsi) throw errIsi;
+        if (errIsi) {
+          if (errIsi.message?.includes('berlaku_sampai')) {
+            const rowsNoExpiry = entriesToSave.map(([nodeId, v]) => ({
+              laporan_id: laporanId,
+              node_id: nodeId,
+              nilai_angka: v.nilai_angka,
+              predikat_id: v.predikat_id || null,
+              keterangan: v.keterangan?.trim() || null,
+              sumber: 'MANUAL',
+            }));
+            const { error: retryErr } = await supabase
+              .from('laporan_isi')
+              .upsert(rowsNoExpiry, { onConflict: 'laporan_id,node_id' });
+            if (retryErr) throw retryErr;
+          } else {
+            throw errIsi;
+          }
+        }
       }
 
       setInheritedIds(new Set());
@@ -409,7 +426,12 @@ export function InputFormView({
 
       router.refresh();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan draft';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Gagal menyimpan draft';
       setStatusMsg({ type: 'error', text: msg });
     } finally {
       setSaving(false);
