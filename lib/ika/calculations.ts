@@ -643,5 +643,237 @@ export function hitungSnapshotLaporan(
   return Array.from(resultMap.values());
 }
 
+// ============================================================================
+// AGREGASI DASHBOARD REAL-TIME & DRILL-DOWN RADAR (F12 / Tahap 1 §20.1)
+// ============================================================================
+
+export type StatusCapaian = 'TERCAPAI' | 'MENDEKATI' | 'KRITIS';
+
+/**
+ * Menentukan status pewarnaan capaian berdasarkan ambang batas AGENTS.md §19.2:
+ * - Tercapai: >= 100%
+ * - Mendekati: 80% s.d. 99,99%
+ * - Kritis: < 80%
+ * Catatan: Murni untuk pewarnaan status, tidak mengubah cap-100 IKA.01.
+ */
+export function tentukanStatusCapaian(skor: number): StatusCapaian {
+  if (skor >= 100) return 'TERCAPAI';
+  if (skor >= 80) return 'MENDEKATI';
+  return 'KRITIS';
+}
+
+export interface DashboardLaporanRef {
+  id: string;
+  upt_id: string;
+  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
+}
+
+export interface DashboardHasilRow {
+  laporan_id: string;
+  node_id: string;
+  realisasi: number | null;
+  skor_normalisasi: number | null;
+  skor_terbobot: number | null;
+}
+
+export interface DashboardKomponenItem {
+  nodeId: string;
+  kode: string;
+  shortLabel: string;
+  nama: string;
+  bobot: number;
+  skor: number;
+  skorTerbobot: number;
+  jumlahUptMelapor: number;
+  hasData: boolean;
+  status: StatusCapaian;
+}
+
+export interface DashboardIkaSummary {
+  nodeId: string;
+  kode: string;
+  nama: string;
+  bobot: number;
+  skor: number;
+  skorTerbobot: number;
+  jumlahUptMelapor: number;
+  hasData: boolean;
+  status: StatusCapaian;
+  komponen: DashboardKomponenItem[];
+}
+
+/**
+ * Mempersingkat kode komponen untuk label sumbu Radar Chart agar rapi dibaca.
+ * Contoh: "IKA.01.A" -> "Komp. A", "IKA.05.PPIC" -> "PPIC"
+ */
+function buatLabelSingkatRadar(kode: string, nama: string): string {
+  const parts = kode.split('.');
+  const last = parts[parts.length - 1] || kode;
+  if (/^[A-Z]$/.test(last)) {
+    return `Komp. ${last}`;
+  }
+  if (last.length <= 14) return last;
+  return nama.length > 14 ? `${nama.slice(0, 13)}…` : nama;
+}
+
+/**
+ * Menghitung ringkasan capaian 6 IKA dan detail komponennya secara real-time
+ * dari snapshot hasil_hitung pada periode aktif.
+ *
+ * - Jika filterUptId === 'ALL': mengagregasi tiap komponen dari seluruh UPT yang
+ *   melaporkan komponen tersebut, lalu menjumlahkan skor terbobot ke level IKA
+ *   (agar IKA lintas-UPT & Pusat seperti IKA.03, IKA.04, IKA.05 tetap akurat).
+ * - Jika filterUptId adalah UUID UPT spesifik: mengambil skor dari laporan UPT itu.
+ */
+export function hitungRingkasanDashboard(
+  allNodes: NodeMetadata[],
+  laporanList: DashboardLaporanRef[],
+  hasilList: DashboardHasilRow[],
+  options: {
+    filterUptId?: string;
+    onlyApproved?: boolean;
+  } = {}
+): {
+  summary: DashboardIkaSummary[];
+  totalLaporanTercakup: number;
+  totalApproved: number;
+  totalSubmitted: number;
+} {
+  const { filterUptId = 'ALL', onlyApproved = false } = options;
+
+  // Filter laporan sesuai UPT & status
+  const scopedLaporan = laporanList.filter((lap) => {
+    const matchUpt = filterUptId === 'ALL' ? true : lap.upt_id === filterUptId;
+    if (!matchUpt) return false;
+    if (onlyApproved) return lap.status === 'APPROVED';
+    return lap.status === 'APPROVED' || lap.status === 'SUBMITTED';
+  });
+
+  const allowedLaporanIds = new Set(scopedLaporan.map((l) => l.id));
+  const totalApproved = laporanList.filter(
+    (l) => (filterUptId === 'ALL' || l.upt_id === filterUptId) && l.status === 'APPROVED'
+  ).length;
+  const totalSubmitted = laporanList.filter(
+    (l) => (filterUptId === 'ALL' || l.upt_id === filterUptId) && l.status === 'SUBMITTED'
+  ).length;
+
+  // Indeks hasil_hitung per node_id untuk laporan yang masuk cakupan
+  const hasilByNode = new Map<string, DashboardHasilRow[]>();
+  hasilList.forEach((row) => {
+    if (!allowedLaporanIds.has(row.laporan_id)) return;
+    if (row.skor_normalisasi === null || row.skor_normalisasi === undefined) return;
+    const arr = hasilByNode.get(row.node_id) || [];
+    arr.push(row);
+    hasilByNode.set(row.node_id, arr);
+  });
+
+  // Ambil 6 node IKA utama berurutan (IKA.01 .. IKA.06)
+  const ikaNodes = allNodes
+    .filter((n) => n.level === 'IKA')
+    .sort((a, b) => a.kode.localeCompare(b.kode));
+
+  const summary: DashboardIkaSummary[] = ikaNodes.map((ika) => {
+    // Anak langsung IKA (KOMPONEN untuk IKA.01-04 & 06, atau LEAF unit untuk IKA.05)
+    const childNodes = allNodes
+      .filter((n) => n.parent_id === ika.id)
+      .sort((a, b) => (a.urutan ?? 0) - (b.urutan ?? 0) || a.kode.localeCompare(b.kode));
+
+    const totalChildWeight = childNodes.reduce((acc, c) => acc + (Number(c.bobot) || 0), 0);
+
+    const komponen: DashboardKomponenItem[] = childNodes.map((child) => {
+      const rows = hasilByNode.get(child.id) || [];
+      const hasData = rows.length > 0;
+      const avgSkor = hasData
+        ? Math.round(
+            (rows.reduce((acc, r) => acc + Number(r.skor_normalisasi || 0), 0) / rows.length) * 100
+          ) / 100
+        : 0;
+
+      const bobot = Number(child.bobot) || 0;
+      const effectiveWeight =
+        totalChildWeight > 0 ? bobot : childNodes.length > 0 ? 1 / childNodes.length : 0;
+      const skorTerbobot = hasData ? Math.round(avgSkor * effectiveWeight * 100) / 100 : 0;
+
+      return {
+        nodeId: child.id,
+        kode: child.kode,
+        shortLabel: buatLabelSingkatRadar(child.kode, child.nama),
+        nama: child.nama,
+        bobot: Math.round(effectiveWeight * 10000) / 10000,
+        skor: avgSkor,
+        skorTerbobot,
+        jumlahUptMelapor: rows.length,
+        hasData,
+        status: tentukanStatusCapaian(avgSkor),
+      };
+    });
+
+    // Hitung skor IKA dari komponen yang memiliki data
+    const activeKomponen = komponen.filter((k) => k.hasData);
+    const uniqueLaporanIdsForIka = new Set<string>();
+    childNodes.forEach((c) => {
+      (hasilByNode.get(c.id) || []).forEach((r) => uniqueLaporanIdsForIka.add(r.laporan_id));
+    });
+    (hasilByNode.get(ika.id) || []).forEach((r) => uniqueLaporanIdsForIka.add(r.laporan_id));
+
+    let ikaSkor = 0;
+    let ikaHasData = activeKomponen.length > 0;
+
+    if (ikaHasData) {
+      if (totalChildWeight > 0) {
+        // Agregasi terbobot dari komponen anak (IKA.01, 02, 03, 04, 06)
+        ikaSkor =
+          Math.round(activeKomponen.reduce((acc, k) => acc + k.skorTerbobot, 0) * 100) / 100;
+      } else {
+        // Rata-rata sederhana antar unit yang melapor (IKA.05)
+        ikaSkor =
+          Math.round(
+            (activeKomponen.reduce((acc, k) => acc + k.skor, 0) / activeKomponen.length) * 100
+          ) / 100;
+      }
+    } else {
+      // Fallback jika hanya node IKA yang ada di hasil_hitung tanpa komponen
+      const directRows = hasilByNode.get(ika.id) || [];
+      if (directRows.length > 0) {
+        ikaHasData = true;
+        ikaSkor =
+          Math.round(
+            (directRows.reduce((acc, r) => acc + Number(r.skor_normalisasi || 0), 0) /
+              directRows.length) *
+              100
+          ) / 100;
+      }
+    }
+
+    if (ika.cap_100 && ikaSkor > 100) {
+      ikaSkor = 100;
+    }
+
+    const ikaBobot = Number(ika.bobot) || 1;
+    const ikaSkorTerbobot = ikaHasData ? Math.round(ikaSkor * ikaBobot * 100) / 100 : 0;
+
+    return {
+      nodeId: ika.id,
+      kode: ika.kode,
+      nama: ika.nama,
+      bobot: ikaBobot,
+      skor: ikaSkor,
+      skorTerbobot: ikaSkorTerbobot,
+      jumlahUptMelapor: uniqueLaporanIdsForIka.size,
+      hasData: ikaHasData,
+      status: tentukanStatusCapaian(ikaSkor),
+      komponen,
+    };
+  });
+
+  return {
+    summary,
+    totalLaporanTercakup: scopedLaporan.length,
+    totalApproved,
+    totalSubmitted,
+  };
+}
+
+
 
 

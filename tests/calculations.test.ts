@@ -19,6 +19,8 @@ import {
   hitungIka02KomponenBPerUpt,
   hitungTotalIka02,
   hitungSnapshotLaporan,
+  tentukanStatusCapaian,
+  hitungRingkasanDashboard,
 } from '../lib/ika/calculations';
 
 describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
@@ -258,6 +260,59 @@ describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
     const ikaSnap = snaps.find((s) => s.node_id === '2');
     // A: 90 * 0.5 = 45, B: 80 * 0.5 = 40 -> total = 85
     expect(ikaSnap?.skor_normalisasi).toBe(85);
+  });
+
+  // Test 19: Penentuan Status Capaian Dashboard (§19.2)
+  it('19. Menentukan status capaian sesuai ambang batas (>=100 Tercapai, 80-99 Mendekati, <80 Kritis)', () => {
+    expect(tentukanStatusCapaian(105)).toBe('TERCAPAI');
+    expect(tentukanStatusCapaian(100)).toBe('TERCAPAI');
+    expect(tentukanStatusCapaian(99.9)).toBe('MENDEKATI');
+    expect(tentukanStatusCapaian(80)).toBe('MENDEKATI');
+    expect(tentukanStatusCapaian(79.9)).toBe('KRITIS');
+    expect(tentukanStatusCapaian(0)).toBe('KRITIS');
+  });
+
+  // Test 20: Agregasi Real-Time Dashboard & Drill-Down Komponen (F12 / §20.1)
+  it('20. Mengagregasi ringkasan dashboard lintas-UPT & Pusat serta filter per UPT secara akurat', () => {
+    const nodes = [
+      { id: 'ika4', parent_id: null, kode: 'IKA.04', nama: 'Kualitas Layanan', level: 'IKA' as const, bobot: 1, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 4 },
+      { id: 'k4a', parent_id: 'ika4', kode: 'IKA.04.A', nama: 'Kepuasan', level: 'KOMPONEN' as const, bobot: 0.25, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 1 },
+      { id: 'k4b', parent_id: 'ika4', kode: 'IKA.04.B', nama: 'Dosen', level: 'KOMPONEN' as const, bobot: 0.25, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 2 },
+      { id: 'k4c', parent_id: 'ika4', kode: 'IKA.04.C', nama: 'Sarpras', level: 'KOMPONEN' as const, bobot: 0.25, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 3 },
+      { id: 'k4d', parent_id: 'ika4', kode: 'IKA.04.D', nama: 'Pusat', level: 'KOMPONEN' as const, bobot: 0.25, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 4 },
+      { id: 'ika5', parent_id: null, kode: 'IKA.05', nama: 'IP ASN', level: 'IKA' as const, bobot: 1, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 5 },
+      { id: 'u1', parent_id: 'ika5', kode: 'IKA.05.PPIC', nama: 'PPIC', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 1 },
+      { id: 'u2', parent_id: 'ika5', kode: 'IKA.05.SBY', nama: 'SBY', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 2 },
+    ];
+
+    const laporans = [
+      { id: 'lap-upt1', upt_id: 'upt-1', status: 'APPROVED' as const },
+      { id: 'lap-pusat', upt_id: 'upt-pusat', status: 'SUBMITTED' as const },
+    ];
+
+    const hasil = [
+      // UPT 1 mengisi komponen A, B, C pada IKA.04 + leaf PPIC pada IKA.05
+      { laporan_id: 'lap-upt1', node_id: 'k4a', realisasi: 80, skor_normalisasi: 80, skor_terbobot: 20 },
+      { laporan_id: 'lap-upt1', node_id: 'k4b', realisasi: 90, skor_normalisasi: 90, skor_terbobot: 22.5 },
+      { laporan_id: 'lap-upt1', node_id: 'k4c', realisasi: 80, skor_normalisasi: 80, skor_terbobot: 20 },
+      { laporan_id: 'lap-upt1', node_id: 'u1', realisasi: 90, skor_normalisasi: 90, skor_terbobot: 0 },
+      // Pusat mengisi komponen D pada IKA.04 + leaf SBY pada IKA.05
+      { laporan_id: 'lap-pusat', node_id: 'k4d', realisasi: 100, skor_normalisasi: 100, skor_terbobot: 25 },
+      { laporan_id: 'lap-pusat', node_id: 'u2', realisasi: 80, skor_normalisasi: 80, skor_terbobot: 0 },
+    ];
+
+    // Mode ALL (Approved + Submitted): IKA.04 = 20 + 22.5 + 20 + 25 = 87.5; IKA.05 = (90 + 80) / 2 = 85
+    const aggAll = hitungRingkasanDashboard(nodes, laporans, hasil, { filterUptId: 'ALL', onlyApproved: false });
+    expect(aggAll.totalLaporanTercakup).toBe(2);
+    expect(aggAll.summary.find((s) => s.kode === 'IKA.04')?.skor).toBe(87.5);
+    expect(aggAll.summary.find((s) => s.kode === 'IKA.05')?.skor).toBe(85);
+    expect(aggAll.summary.find((s) => s.kode === 'IKA.04')?.komponen.length).toBe(4);
+
+    // Mode onlyApproved = true: hanya lap-upt1 masuk -> IKA.04 = 20 + 22.5 + 20 = 62.5; IKA.05 = 90
+    const aggApproved = hitungRingkasanDashboard(nodes, laporans, hasil, { filterUptId: 'ALL', onlyApproved: true });
+    expect(aggApproved.totalLaporanTercakup).toBe(1);
+    expect(aggApproved.summary.find((s) => s.kode === 'IKA.04')?.skor).toBe(62.5);
+    expect(aggApproved.summary.find((s) => s.kode === 'IKA.05')?.skor).toBe(90);
   });
 });
 

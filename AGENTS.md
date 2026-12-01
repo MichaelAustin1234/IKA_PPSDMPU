@@ -258,7 +258,7 @@ app/
     laporan/
       page.tsx                # daftar laporan + approve/reject, untuk Super Admin
     indicators/
-      page.tsx                # lihat struktur pohon (edit pohon BUKAN scope v1, lihat §12)
+      page.tsx                # struktur pohon & editor parameter formula Opsi A (khusus Super Admin, lihat §20)
     layout.tsx                 # cek session + role, redirect ke /login jika belum auth
   layout.tsx
   globals.css
@@ -350,7 +350,7 @@ DIRECT_URL=
 - Jangan mereplikasi atau "memperbaiki" bug formula Excel (§2.6) tanpa menandainya eksplisit ke pengguna lebih dulu.
 - Jangan menandai data dari API sebagai final/SUBMITTED secara otomatis — harus lewat status DRAFT dan verifikasi Admin UPT.
 - Jangan membangun integrasi otomatis ke instansi eksternal (BKN, Kemenkeu, ANRI, KemenPAN-RB) tanpa instruksi eksplisit.
-- Jangan membangun editor pohon/bobot lewat UI di v1 — struktur dan bobot dimuat lewat seed data (lihat §17). Fitur ini ditunda sampai calculation engine terbukti cocok dengan Excel.
+- Jangan membangun editor ekspresi formula teks bebas ala Excel (rawan error & melanggar prinsip KISS). Editor parameter formula terstruktur (Opsi A: edit `bobot`, `min_nilai`, `max_nilai`, `max_persen`, `cap_100`, `metode_agregasi` dengan validasi wajib total bobot anak = 1,0) DISETUJUI khusus Super Admin (lihat §20).
 - Jangan ganti library/framework styling yang sudah berjalan tanpa alasan teknis dan konfirmasi eksplisit.
 - Jangan mengabaikan atau menghapus isi file AGENTS.md ini.
 
@@ -401,8 +401,39 @@ DIRECT_URL=
 - Tabel rekap dan kartu skor memakai tiga warna status di §19.2, dihitung dari `skor_terbobot` hasil engine §2-§5 — bukan dari ambang generik tipe rasio seperti di dokumen sumber.
 
 ### 19.5 Komponen Dashboard & Visualisasi
-- Metric card ringkasan (rata-rata capaian, jumlah IKA per status), bar chart horizontal perbandingan 6 IKA, donut chart distribusi status — pakai Recharts, isi datanya dari `hasil_hitung` per §5, bukan dari tabel flat `ika_entries`.
+- Metric card ringkasan (rata-rata capaian, jumlah IKA per status), **Radar Chart** (mode switch Ringkasan 6 IKA & Detail Komponen per IKA), bar chart horizontal perbandingan 6 IKA, donut chart distribusi status — pakai Recharts, isi datanya secara real-time dari `hasil_hitung` per §5, bukan dari tabel flat `ika_entries`.
 - Tombol ekspor Excel (ExcelJS) dan cetak PDF (`@media print`) boleh direplikasi apa adanya sebagai fitur, terlepas dari sumber datanya yang berbeda struktur.
+
+## 20. Amandemen Revisi PIC (Disetujui 1 Desember 2026)
+
+Seluruh poin di bawah ini telah dikonfirmasi bersama pemilik project dan menjadi acuan resmi pengembangan bertahap tanpa mengubah prinsip inti §2–§6 maupun prinsip KISS (§10):
+
+### 20.1 Tahap 1 — Dashboard Radar, Drill-Down & Integrasi Data Real-time (F12)
+- Visualisasi utama menggunakan **Radar Chart** (Recharts) dengan pengalih mode:
+  1. **Ringkasan 6 IKA (IKA.01–IKA.06)**.
+  2. **Detail per IKA** (memecah komponen A, B, C, D di dalam IKA yang dipilih).
+- Seluruh angka dashboard terhubung langsung ke data aktual `hasil_hitung` & `laporan` di Supabase (bukan data placeholder).
+
+### 20.2 Tahap 2 — UX Input Pelaporan, Carry-Forward, Sandingan & Masa Berlaku
+- **Carry-Forward & Sandingan**: Form input periode baru otomatis menampilkan kolom pembanding **Periode Sebelumnya** berdampingan dengan **Periode Ini**. Nilai periode ini di-prefill dari periode lalu dengan gaya visual *muted*/abu-abu sampai diedit/dikonfirmasi.
+- **Masa Berlaku Akreditasi**: Node bertipe `PREDIKAT` mendukung pencatatan tanggal berakhir/masa berlaku agar tidak perlu diisi berulang setiap triwulan dan memberi peringatan jika mendekati/lewat masa berlaku.
+- **Analisis Target (Keterangan Penyebab)**: Kolom `laporan_isi.keterangan` ditampilkan di form input sebagai analisis penyebab apabila realisasi berada di bawah target (mis. kasus peserta PPIC tidak memenuhi target).
+
+### 20.3 Tahap 3 — Penolakan & Catatan per Indikator + Label Bobot
+- Reviewer (`ADMIN_PUSAT` / `SUPER_ADMIN`) dapat menandai indikator spesifik yang ditolak beserta catatan revisinya per item (bukan hanya catatan global laporan).
+- Setiap indikator pada tampilan review dan form input menampilkan **label bobot** indikator secara jelas.
+- Ketika laporan berstatus `REJECTED`, Admin UPT **hanya mengisi/memperbaiki indikator yang ditolak saja** (indikator yang tidak ditolak tetap terkunci).
+
+### 20.4 Tahap 4 — Agregasi Nasional Antar UPT & Kontribusi per UPT
+- Tabel `indikator_node` menambahkan atribut `metode_agregasi` (`'SUM'` | `'AVG'`):
+  - **`SUM`** (data kuantitas: lulusan, peserta, dosen, jumlah skor & responden, sarpras): data mentah seluruh UPT dijumlahkan terlebih dahulu di level heading komponen, baru dinormalisasi dan dikalikan bobot.
+  - **`AVG`** (data indeks/skor/predikat: akreditasi, kepuasan skala 0–4, IP ASN, SAKIP/IKPA/BLU): dirata-ratakan secara dinamis dari seluruh UPT aktif yang berlaku (`node_upt.berlaku = true`).
+- Ringkasan nasional menampilkan **persentase kontribusi tiap UPT** terhadap capaian IKA/komponen.
+
+### 20.5 Tahap 5 — Master Dinamis (Balai/UPT, Predikat Akreditasi Baru & Editor Parameter Opsi A)
+- **CRUD Balai/UPT**: Super Admin dapat menambah/mengelola UPT/Balai baru beserta mapping keterberlakuan indikator (`node_upt`); pembagi agregasi dinamis mengikuti jumlah UPT aktif.
+- **Peralihan Kebijakan Akreditasi**: Master `predikat_konversi` dapat dikelola/diedit skornya oleh Super Admin melalui UI dengan dukungan skema lama vs skema baru (*default* awal skema baru: `Terakreditasi Unggul = 4`, `Terakreditasi = 3`, `Tidak Terakreditasi = 0`) tanpa mengubah data historis yang sudah tersimpan di snapshot.
+- **Editor Parameter Formula (Opsi A)**: Super Admin dapat mengedit parameter kalkulasi (`bobot`, `min_nilai`, `max_nilai`, `max_persen`, `cap_100`, `metode_agregasi`) melalui UI dengan validasi wajib total bobot seluruh anak per parent = `1,0` (§2.5).
 
 <!-- BEGIN:nextjs-agent-rules -->
 

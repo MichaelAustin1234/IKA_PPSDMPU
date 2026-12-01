@@ -2,6 +2,11 @@ import { cookies } from 'next/headers';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { DashboardView } from '@/components/ika/DashboardView';
 import type { Upt, Periode, Profile } from '@/lib/types';
+import type {
+  NodeMetadata,
+  DashboardLaporanRef,
+  DashboardHasilRow,
+} from '@/lib/ika/calculations';
 
 export default async function DashboardPage() {
   const supabase = await createClient();
@@ -13,15 +18,25 @@ export default async function DashboardPage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // Fetch data master UPT dan Periode
-  const [{ data: uptData }, { data: periodeData }, { data: profileData }] =
-    await Promise.all([
-      adminClient.from('upt').select('*').order('kode'),
-      adminClient.from('periode').select('*').order('tahun').order('triwulan'),
-      user
-        ? supabase.from('profiles').select('*, upt:upt_id(*)').eq('id', user.id).single()
-        : Promise.resolve({ data: null }),
-    ]);
+  // 1. Fetch data master UPT, Periode, Profil User, dan Pohon Indikator
+  const [
+    { data: uptData },
+    { data: periodeData },
+    { data: profileData },
+    { data: nodesData },
+  ] = await Promise.all([
+    adminClient.from('upt').select('*').order('kode'),
+    adminClient.from('periode').select('*').order('tahun').order('triwulan'),
+    user
+      ? supabase.from('profiles').select('*, upt:upt_id(*)').eq('id', user.id).single()
+      : Promise.resolve({ data: null }),
+    adminClient
+      .from('indikator_node')
+      .select(
+        'id, parent_id, kode, nama, level, bobot, tipe_input, cap_100, min_nilai, max_nilai, max_ref_node_id, max_persen, urutan'
+      )
+      .order('urutan'),
+  ]);
 
   const uptList: Upt[] = (uptData as Upt[]) || [];
   const periodeList: Periode[] = (periodeData as Periode[]) || [];
@@ -40,65 +55,58 @@ export default async function DashboardPage() {
         upt_id: null,
       };
 
-  // Ringkasan 6 Indikator Kinerja Antara (IKA)
-  // Data awal / default snapshot
-  const initialSummary = [
-    {
-      kode: 'IKA.01',
-      nama: 'Indeks Peningkatan SDM Transportasi Udara',
-      skor: 87.2,
-      bobot: 0.2,
-      skorTerbobot: 17.44,
-      status: 'MENDEKATI' as const,
-    },
-    {
-      kode: 'IKA.02',
-      nama: 'Indeks Akreditasi dan Sertifikasi Lembaga Diklat',
-      skor: 82.25,
-      bobot: 0.2,
-      skorTerbobot: 16.45,
-      status: 'MENDEKATI' as const,
-    },
-    {
-      kode: 'IKA.03',
-      nama: 'Indeks Kebijakan Pengembangan SDM Transportasi Udara',
-      skor: 86.5,
-      bobot: 0.15,
-      skorTerbobot: 12.98,
-      status: 'MENDEKATI' as const,
-    },
-    {
-      kode: 'IKA.04',
-      nama: 'Indeks Kualitas Layanan Pendidikan dan Pelatihan SDM',
-      skor: 87.5,
-      bobot: 0.15,
-      skorTerbobot: 13.13,
-      status: 'MENDEKATI' as const,
-    },
-    {
-      kode: 'IKA.05',
-      nama: 'Indeks Profesionalisme ASN',
-      skor: 88.5,
-      bobot: 0.15,
-      skorTerbobot: 13.28,
-      status: 'MENDEKATI' as const,
-    },
-    {
-      kode: 'IKA.06',
-      nama: 'Indeks Akuntabilitas PPSDMPU / UPT',
-      skor: 83.75,
-      bobot: 0.15,
-      skorTerbobot: 12.56,
-      status: 'MENDEKATI' as const,
-    },
-  ];
+  // Tentukan periode aktif sesuai sesi login
+  const activePeriode =
+    periodeList.find((p) => `${p.tahun}-Q${p.triwulan}` === activePeriodeKey) ||
+    periodeList.find((p) => p.status === 'BUKA') ||
+    periodeList[0];
+
+  // Saring hanya node level IKA beserta anak langsungnya (KOMPONEN / unit IKA.05) agar payload ringkas
+  const rawNodes = (nodesData as NodeMetadata[]) || [];
+  const ikaIds = new Set(rawNodes.filter((n) => n.level === 'IKA').map((n) => n.id));
+  const dashboardNodes = rawNodes.filter(
+    (n) => n.level === 'IKA' || (n.parent_id !== null && ikaIds.has(n.parent_id))
+  );
+  const dashboardNodeIds = dashboardNodes.map((n) => n.id);
+
+  // 2. Fetch data laporan & hasil_hitung real-time untuk periode aktif
+  let laporanPeriode: DashboardLaporanRef[] = [];
+  let hasilHitungPeriode: DashboardHasilRow[] = [];
+
+  if (activePeriode) {
+    let laporanQuery = adminClient
+      .from('laporan')
+      .select('id, upt_id, status')
+      .eq('periode_id', activePeriode.id);
+
+    // Enforcing data scoping: Admin UPT hanya menerima data milik UPT sendiri
+    if (currentProfile.role === 'ADMIN_UPT' && currentProfile.upt_id) {
+      laporanQuery = laporanQuery.eq('upt_id', currentProfile.upt_id);
+    }
+
+    const { data: lapData } = await laporanQuery;
+    laporanPeriode = (lapData as DashboardLaporanRef[]) || [];
+
+    const laporanIds = laporanPeriode.map((l) => l.id);
+    if (laporanIds.length > 0 && dashboardNodeIds.length > 0) {
+      const { data: hasilData } = await adminClient
+        .from('hasil_hitung')
+        .select('laporan_id, node_id, realisasi, skor_normalisasi, skor_terbobot')
+        .in('laporan_id', laporanIds)
+        .in('node_id', dashboardNodeIds);
+
+      hasilHitungPeriode = (hasilData as DashboardHasilRow[]) || [];
+    }
+  }
 
   return (
     <DashboardView
       uptList={uptList}
       periodeList={periodeList}
       currentProfile={currentProfile}
-      initialSummary={initialSummary}
+      dashboardNodes={dashboardNodes}
+      laporanPeriode={laporanPeriode}
+      hasilHitungPeriode={hasilHitungPeriode}
       activePeriodeKey={activePeriodeKey}
     />
   );
