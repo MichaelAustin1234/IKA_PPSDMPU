@@ -459,6 +459,87 @@ export async function updateUptAction(payload: {
   }
 }
 
+export async function deleteUptAction(uptId: string) {
+  try {
+    const { user, profile } = await verifySuperAdmin();
+    const adminClient = createAdminClient();
+
+    // Ambil info UPT terlebih dahulu
+    const { data: targetUpt, error: fetchErr } = await adminClient
+      .from('upt')
+      .select('id, kode, nama')
+      .eq('id', uptId)
+      .single();
+
+    if (fetchErr || !targetUpt) {
+      return { success: false, error: 'Data Balai/UPT tidak ditemukan.' };
+    }
+
+    // Lindungi unit Pusat PPSDMPU dari penghapusan
+    if (targetUpt.kode.toUpperCase() === 'PPSDMPU') {
+      return {
+        success: false,
+        error: 'Unit Pusat PPSDMPU tidak dapat dihapus karena merupakan satuan kerja pembina utama.',
+      };
+    }
+
+    // Cek relasi laporan & pengguna agar data historis tidak rusak
+    const [{ count: laporanCount }, { count: profileCount }] = await Promise.all([
+      adminClient
+        .from('laporan')
+        .select('id', { count: 'exact', head: true })
+        .eq('upt_id', uptId),
+      adminClient
+        .from('profiles')
+        .select('id', { count: 'exact', head: true })
+        .eq('upt_id', uptId),
+    ]);
+
+    if ((laporanCount ?? 0) > 0 || (profileCount ?? 0) > 0) {
+      const reasons: string[] = [];
+      if ((laporanCount ?? 0) > 0) reasons.push(`${laporanCount} laporan kinerja`);
+      if ((profileCount ?? 0) > 0) reasons.push(`${profileCount} akun pengguna`);
+      return {
+        success: false,
+        error: `Balai/UPT "${targetUpt.kode}" tidak dapat dihapus permanen karena masih terhubung dengan ${reasons.join(' dan ')}. Silakan gunakan Edit → Nonaktifkan untuk menjaga keutuhan data historis.`,
+      };
+    }
+
+    // Bersihkan tabel relasi opsional sebelum menghapus UPT
+    await Promise.all([
+      adminClient.from('node_upt').delete().eq('upt_id', uptId),
+      adminClient.from('upt_api_config').delete().eq('upt_id', uptId),
+      adminClient.from('sync_log').delete().eq('upt_id', uptId),
+    ]);
+
+    const { error: delErr } = await adminClient.from('upt').delete().eq('id', uptId);
+    if (delErr) {
+      return { success: false, error: delErr.message };
+    }
+
+    await recordAuditLog({
+      userId: user.id,
+      userEmail: user.email || '',
+      userNama: profile.nama,
+      role: 'SUPER_ADMIN',
+      action: 'DELETE_UPT',
+      targetType: 'UPT',
+      targetId: uptId,
+      keterangan: `Super Admin menghapus Balai/UPT ${targetUpt.kode} - ${targetUpt.nama}`,
+      detail: { kode: targetUpt.kode, nama: targetUpt.nama },
+    });
+
+    revalidatePath('/upt');
+    revalidatePath('/users');
+    revalidatePath('/dashboard');
+    revalidatePath('/audit-log');
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal menghapus Balai/UPT';
+    return { success: false, error: message };
+  }
+}
+
 export async function saveNodeUptMappingAction(payload: {
   uptId: string;
   uptKode: string;
