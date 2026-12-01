@@ -70,15 +70,6 @@ export function AppShell({ profile, activePeriode = '2026-Q2', children }: AppSh
             </span>
           </div>
           <div className="flex items-center gap-3">
-            {profile && (
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                <span>{profile.nama}</span>
-                <span className="px-2 py-0.5 rounded-full font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 text-[10px]">
-                  {profile.role.replace('_', ' ')}
-                </span>
-              </div>
-            )}
-            <div className="h-4 w-px bg-slate-200 dark:bg-slate-800" />
             <ThemeToggle showLabel />
           </div>
         </header>

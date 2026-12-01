@@ -20,7 +20,6 @@ import {
   AlertOctagon,
   Building,
   TrendingUp,
-  Calendar,
   ArrowLeft,
   ChevronRight,
   Radar as RadarIcon,
@@ -167,6 +166,7 @@ export function DashboardView({
   const totalMendekati = activeItems.filter((s) => s.hasData && s.status === 'MENDEKATI').length;
   const totalKritis = activeItems.filter((s) => s.hasData && s.status === 'KRITIS').length;
   const totalBelumAdaData = activeItems.filter((s) => !s.hasData).length;
+  const totalTerisi = activeItems.length - totalBelumAdaData;
 
   // Data untuk Radar Chart
   const radarData: RadarPoint[] = useMemo(() => {
@@ -241,7 +241,7 @@ export function DashboardView({
   const getStatusBadge = (status: StatusCapaian, hasData: boolean) => {
     if (!hasData) {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border border-slate-200/70 dark:border-slate-700/60">
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border border-slate-200/70 dark:border-slate-700/60">
           Belum Ada Data
         </span>
       );
@@ -249,20 +249,20 @@ export function DashboardView({
     switch (status) {
       case 'TERCAPAI':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/40">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Tercapai
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/40">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Tercapai
           </span>
         );
       case 'MENDEKATI':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
-            <AlertTriangle className="w-3.5 h-3.5" /> Mendekati
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Mendekati
           </span>
         );
       case 'KRITIS':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/40">
-            <AlertOctagon className="w-3.5 h-3.5" /> Kritis
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/40">
+            <AlertOctagon className="w-3.5 h-3.5 shrink-0" /> Kritis
           </span>
         );
     }
@@ -278,37 +278,42 @@ export function DashboardView({
   const selectedUptObj = uptList.find((u) => u.id === selectedUpt);
 
   return (
-    <div className="space-y-6">
-      {/* Top Header & Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
-        <div>
+    <div className="space-y-5">
+      {/* Top Header & Filters (1-row aligned on desktop) */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="text-lg md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Dashboard Capaian Kinerja Antara (IKA)
             </h1>
             {isPooledNational && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 whitespace-nowrap">
                 <Layers className="w-3 h-3" />
-                Agregasi Gabungan UPT (SUM/AVG)
+                Agregasi Gabungan UPT
+              </span>
+            )}
+            {currentPeriode && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/50 whitespace-nowrap">
+                {currentPeriode.tahun} TW {currentPeriode.triwulan} • {currentPeriode.status}
               </span>
             )}
           </div>
-          <p className="text-xs md:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
             {selectedUpt === 'ALL'
-              ? 'Ringkasan gabungan seluruh UPT dihitung dari heading komponen beserta porsi kontribusi tiap UPT'
+              ? 'Ringkasan gabungan seluruh UPT dihitung dari heading komponen beserta kontribusi tiap UPT'
               : `Monitoring real-time capaian unit: ${selectedUptObj?.nama || currentProfile.upt?.nama || 'UPT'}`}
           </p>
         </div>
 
-        {/* Filter Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Filter Controls (1 baris rapi di desktop) */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           {currentProfile.role !== 'ADMIN_UPT' && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs shadow-2xs">
               <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <select
                 value={selectedUpt}
                 onChange={(e) => setSelectedUpt(e.target.value)}
-                className="bg-transparent text-slate-800 dark:text-slate-200 font-medium focus:outline-hidden cursor-pointer max-w-[220px]"
+                className="bg-transparent text-slate-800 dark:text-slate-200 font-medium focus:outline-hidden cursor-pointer max-w-[210px]"
               >
                 <option value="ALL" className="dark:bg-slate-900">
                   Semua UPT (Agregat Nasional)
@@ -323,11 +328,11 @@ export function DashboardView({
           )}
 
           {/* Toggle Status Data */}
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px]">
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px] shrink-0">
             <button
               type="button"
               onClick={() => setOnlyApproved(false)}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
+              className={`px-2.5 py-1 rounded-lg font-semibold whitespace-nowrap transition-all ${
                 !onlyApproved
                   ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -338,7 +343,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => setOnlyApproved(true)}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
+              className={`px-2.5 py-1 rounded-lg font-semibold whitespace-nowrap transition-all ${
                 onlyApproved
                   ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -347,19 +352,6 @@ export function DashboardView({
               Hanya Approved ({totalApproved})
             </button>
           </div>
-
-          {/* Info Periode Sesi Login */}
-          {currentPeriode && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs shadow-2xs">
-              <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-              <span className="font-semibold text-slate-800 dark:text-slate-200">
-                {currentPeriode.tahun} - TW {currentPeriode.triwulan}
-              </span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium">
-                {currentPeriode.status}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -379,34 +371,32 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Metric Cards Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+      {/* Metric Cards Row (ramping agar Radar Chart tampil utuh above the fold) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1.5">
             <span className="text-xs font-medium">
               {selectedIkaDetail ? `Skor ${selectedIkaDetail.kode}` : 'Rata-Rata Capaian'}
             </span>
             <TrendingUp className="w-4 h-4 text-indigo-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-slate-900 dark:text-white">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
               {rataRataCapaian}%
             </span>
-            <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              {selectedIkaDetail
-                ? `${selectedIkaDetail.komponen.length} Komponen`
-                : `${summary.length} Indikator`}
+            <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+              {totalTerisi}/{activeItems.length} Terisi
             </span>
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1.5">
             <span className="text-xs font-medium">Tercapai (≥ 100%)</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            <span className="text-2xl sm:text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
               {totalTercapai}
             </span>
             <span className="text-xs text-slate-400">
@@ -415,13 +405,13 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1.5">
             <span className="text-xs font-medium">Mendekati (80 - 99%)</span>
             <AlertTriangle className="w-4 h-4 text-amber-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-amber-600 dark:text-amber-400">
+            <span className="text-2xl sm:text-3xl font-extrabold text-amber-600 dark:text-amber-400">
               {totalMendekati}
             </span>
             <span className="text-xs text-slate-400">
@@ -430,13 +420,13 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1.5">
             <span className="text-xs font-medium">Kritis (&lt; 80%)</span>
             <AlertOctagon className="w-4 h-4 text-rose-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-rose-600 dark:text-rose-400">
+            <span className="text-2xl sm:text-3xl font-extrabold text-rose-600 dark:text-rose-400">
               {totalKritis}
             </span>
             <span className="text-xs text-slate-400">
@@ -469,12 +459,12 @@ export function DashboardView({
             </div>
           </div>
 
-          {/* Mode Switcher Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+          {/* Mode Switcher Pills (swipe horizontal di mobile, 1 baris rapi di desktop) */}
+          <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 mb-3 pb-3 border-b border-slate-100 dark:border-slate-800/80 scrollbar-none">
             <button
               type="button"
               onClick={() => handleSelectRadarMode('ALL_IKA')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all border ${
                 radarMode === 'ALL_IKA'
                   ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-500/20'
                   : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -489,7 +479,7 @@ export function DashboardView({
                   key={ika.kode}
                   type="button"
                   onClick={() => handleSelectRadarMode(ika.kode)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all border ${
                     isSelected
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-500/20'
                       : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500'
@@ -501,18 +491,18 @@ export function DashboardView({
             })}
           </div>
 
-          {/* Radar Chart Canvas */}
-          <div className="h-80 w-full">
+          {/* Radar Chart Canvas (angle 30° bebas tabrakan + vertex dots) */}
+          <div className="h-72 sm:h-80 w-full">
             {radarData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <RadarChart cx="50%" cy="50%" outerRadius="74%" data={radarData}>
+                <RadarChart cx="50%" cy="50%" outerRadius="78%" data={radarData}>
                   <PolarGrid stroke="#94A3B8" strokeOpacity={0.28} />
                   <PolarAngleAxis
                     dataKey="axis"
                     tick={{ fill: '#64748B', fontSize: 12, fontWeight: 600 }}
                   />
                   <PolarRadiusAxis
-                    angle={90}
+                    angle={30}
                     domain={[0, maxRadarDomain]}
                     tick={{ fill: '#94A3B8', fontSize: 10 }}
                     tickCount={5}
@@ -532,6 +522,8 @@ export function DashboardView({
                     strokeWidth={2.5}
                     fill="#4F46E5"
                     fillOpacity={0.26}
+                    dot={{ r: 4, fill: '#4F46E5', stroke: '#ffffff', strokeWidth: 1.5 }}
+                    activeDot={{ r: 6, fill: '#4338CA', stroke: '#ffffff', strokeWidth: 2 }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                   <Tooltip
@@ -589,34 +581,44 @@ export function DashboardView({
             </p>
           </div>
 
-          <div className="h-52 w-full flex items-center justify-center">
+          <div className="relative h-52 w-full flex items-center justify-center">
             {pieData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={52}
-                    outerRadius={78}
-                    paddingAngle={4}
-                    dataKey="value"
-                  >
-                    {pieData.map((entry, index) => (
-                      <Cell key={`pie-cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0f172a',
-                      borderRadius: '12px',
-                      borderColor: '#334155',
-                      fontSize: '12px',
-                      color: '#fff',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+              <>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={54}
+                      outerRadius={78}
+                      paddingAngle={4}
+                      dataKey="value"
+                    >
+                      {pieData.map((entry, index) => (
+                        <Cell key={`pie-cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0f172a',
+                        borderRadius: '12px',
+                        borderColor: '#334155',
+                        fontSize: '12px',
+                        color: '#fff',
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-xl font-extrabold text-slate-900 dark:text-white leading-none">
+                    {totalTerisi}/{activeItems.length}
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 mt-1 uppercase tracking-wider">
+                    Terisi
+                  </span>
+                </div>
+              </>
             ) : (
               <p className="text-xs text-slate-400">Belum ada data</p>
             )}
@@ -803,12 +805,12 @@ export function DashboardView({
                     </div>
                   </div>
 
-                  {/* Pill Switcher Kontribusi Total IKA vs per Heading Komponen */}
-                  <div className="flex flex-wrap items-center gap-1">
+                  {/* Pill Switcher Kontribusi Total IKA vs per Heading Komponen (1 baris utuh tanpa orphan) */}
+                  <div className="flex flex-nowrap overflow-x-auto items-center gap-1.5 shrink-0 max-w-full pb-0.5 scrollbar-none">
                     <button
                       type="button"
                       onClick={() => setSelectedKomponenForKontribusi('TOTAL_IKA')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border whitespace-nowrap shrink-0 transition-colors ${
                         selectedKomponenForKontribusi === 'TOTAL_IKA'
                           ? 'bg-indigo-600 text-white border-indigo-600'
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -821,7 +823,7 @@ export function DashboardView({
                         key={k.nodeId}
                         type="button"
                         onClick={() => setSelectedKomponenForKontribusi(k.nodeId)}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold border whitespace-nowrap shrink-0 transition-colors ${
                           selectedKomponenForKontribusi === k.nodeId
                             ? 'bg-indigo-600 text-white border-indigo-600'
                             : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'

@@ -16,7 +16,6 @@ import {
   CalendarClock,
   History,
 } from 'lucide-react';
-import { ThemeToggle } from './ThemeToggle';
 import { createClient } from '@/lib/supabase/client';
 import type { Profile } from '@/lib/types';
 
@@ -183,16 +182,15 @@ export function Sidebar({ profile, activePeriode = '2026-Q2', onCloseMobile }: S
         )}
 
         {/* Action buttons */}
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <ThemeToggle />
+        <div className="pt-1">
           <button
             onClick={handleLogout}
             type="button"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 border border-rose-200/60 dark:border-rose-900/50 transition-colors"
             title="Keluar dari Aplikasi"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Keluar</span>
+            <span>Keluar dari Sistem</span>
           </button>
         </div>
       </div>
