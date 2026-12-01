@@ -954,6 +954,44 @@ export function evaluasiMasaBerlaku(
   return { status: 'AKTIF', sisaHari };
 }
 
+/**
+ * Menghasilkan label bobot yang informatif untuk ditampilkan pada setiap baris
+ * indikator saat review/penolakan maupun pengisian form (§20.3).
+ * - Jika node memiliki bobot > 0, tampilkan bobot langsung (mis. "Bobot 20%").
+ * - Jika leaf node merupakan pembantu (bobot = 0, mis. A_LULUS / prodi), telusuri
+ *   parent KOMPONEN atau SUB terdekat agar pengguna tetap melihat bobot dampaknya.
+ */
+export function hitungLabelBobotNode(
+  nodeId: string,
+  nodeMap: Map<string, Pick<NodeMetadata, 'id' | 'parent_id' | 'kode' | 'level' | 'bobot'>>
+): string {
+  const node = nodeMap.get(nodeId);
+  if (!node) return 'Bobot -';
+
+  const ownBobot = Number(node.bobot) || 0;
+  if (ownBobot > 0) {
+    const pct = Math.round(ownBobot * 1000) / 10;
+    return `Bobot ${pct}%`;
+  }
+
+  // Telusuri ke atas hingga menemukan SUB/KOMPONEN dengan bobot > 0
+  let cur = node.parent_id ? nodeMap.get(node.parent_id) : undefined;
+  while (cur) {
+    const parentBobot = Number(cur.bobot) || 0;
+    if ((cur.level === 'SUB' || cur.level === 'KOMPONEN') && parentBobot > 0) {
+      const pct = Math.round(parentBobot * 1000) / 10;
+      return `${cur.kode} (Bobot ${pct}%)`;
+    }
+    if (cur.level === 'IKA') {
+      return `Rata-rata ${cur.kode}`;
+    }
+    cur = cur.parent_id ? nodeMap.get(cur.parent_id) : undefined;
+  }
+
+  return 'Bobot 0%';
+}
+
+
 
 
 

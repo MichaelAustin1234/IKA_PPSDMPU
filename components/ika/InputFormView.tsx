@@ -21,8 +21,18 @@ import {
   TrendingUp,
   TrendingDown,
   Minus,
+  Lock,
+  Scale,
+  XCircle,
 } from 'lucide-react';
-import type { IndikatorNode, PredikatKonversi, Laporan, Periode, Upt } from '@/lib/types';
+import type {
+  IndikatorNode,
+  PredikatKonversi,
+  Laporan,
+  Periode,
+  Upt,
+  StatusReviewItem,
+} from '@/lib/types';
 
 export interface InputFormValueItem {
   nilai_angka: number | null;
@@ -33,9 +43,15 @@ export interface InputFormValueItem {
 
 export type InputFormValueMap = Record<string, InputFormValueItem>;
 
+export type ItemReviewStatusMap = Record<
+  string,
+  { status_review: StatusReviewItem; catatan_review: string | null }
+>;
+
 interface LeafNodeWithIka extends IndikatorNode {
   ikaKode?: string;
   ikaNama?: string;
+  bobotLabel?: string;
 }
 
 interface InputFormViewProps {
@@ -45,6 +61,7 @@ interface InputFormViewProps {
   leafNodes: LeafNodeWithIka[];
   predikatList: PredikatKonversi[];
   initialValues: InputFormValueMap;
+  reviewStatusMap?: ItemReviewStatusMap;
   previousValues?: InputFormValueMap;
   previousPeriodeLabel?: string | null;
   allowedIkas?: string[];
@@ -66,11 +83,32 @@ export function InputFormView({
   leafNodes,
   predikatList,
   initialValues,
+  reviewStatusMap = {},
   previousValues = {},
   previousPeriodeLabel = null,
   allowedIkas,
 }: InputFormViewProps) {
   const router = useRouter();
+
+  const isReadOnly = laporan?.status === 'SUBMITTED' || laporan?.status === 'APPROVED';
+  const isLaporanRejected = laporan?.status === 'REJECTED';
+
+  // Daftar indikator spesifik yang ditolak reviewer (§20.3)
+  const rejectedNodes = useMemo(
+    () =>
+      isLaporanRejected
+        ? leafNodes.filter((n) => reviewStatusMap[n.id]?.status_review === 'REJECTED')
+        : [],
+    [isLaporanRejected, leafNodes, reviewStatusMap]
+  );
+
+  const rejectedNodeIdSet = useMemo(
+    () => new Set(rejectedNodes.map((n) => n.id)),
+    [rejectedNodes]
+  );
+
+  // Jika laporan ditolak dengan indikator spesifik, hanya indikator tersebut yang dapat diedit
+  const hasItemLevelRejections = isLaporanRejected && rejectedNodeIdSet.size > 0;
 
   // Tab yang diperbolehkan untuk role ini
   const visibleTabs = useMemo(() => {
@@ -102,7 +140,6 @@ export function InputFormView({
           nilai_angka: prev.nilai_angka,
           predikat_id: prev.predikat_id,
           berlaku_sampai: prev.berlaku_sampai ?? null,
-          // Keterangan analisis bersifat per periode, tidak disalin otomatis
           keterangan: null,
         };
         inherited.add(node.id);
@@ -129,28 +166,36 @@ export function InputFormView({
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
-  const [activeIka, setActiveIka] = useState<string>(
-    allowedIkas && allowedIkas.length > 0 ? allowedIkas[0] : 'IKA.01'
-  );
 
-  const isReadOnly = laporan?.status === 'SUBMITTED' || laporan?.status === 'APPROVED';
+  // Jika ada indikator ditolak, otomatis buka tab IKA pertama yang berisi indikator ditolak
+  const defaultTab =
+    hasItemLevelRejections && rejectedNodes[0]?.ikaKode
+      ? rejectedNodes[0].ikaKode
+      : allowedIkas && allowedIkas.length > 0
+      ? allowedIkas[0]
+      : 'IKA.01';
+  const [activeIka, setActiveIka] = useState<string>(defaultTab);
 
   const predikatMapById = useMemo(
     () => new Map(predikatList.map((p) => [p.id, p])),
     [predikatList]
   );
 
-  // Hitung jumlah isian per IKA
+  // Hitung jumlah isian & jumlah indikator ditolak per IKA
   const ikaCounts = useMemo(() => {
-    const counts: Record<string, { filled: number; total: number }> = {};
+    const counts: Record<string, { filled: number; total: number; rejected: number }> = {};
     IKA_TABS.forEach((tab) => {
-      counts[tab.kode] = { filled: 0, total: 0 };
+      counts[tab.kode] = { filled: 0, total: 0, rejected: 0 };
     });
 
     leafNodes.forEach((node) => {
       const ikaKey = node.ikaKode || 'IKA.01';
-      if (!counts[ikaKey]) counts[ikaKey] = { filled: 0, total: 0 };
+      if (!counts[ikaKey]) counts[ikaKey] = { filled: 0, total: 0, rejected: 0 };
       counts[ikaKey].total += 1;
+
+      if (rejectedNodeIdSet.has(node.id)) {
+        counts[ikaKey].rejected += 1;
+      }
 
       const val = values[node.id];
       if (
@@ -162,12 +207,18 @@ export function InputFormView({
     });
 
     return counts;
-  }, [leafNodes, values]);
+  }, [leafNodes, values, rejectedNodeIdSet]);
 
-  // Leaf nodes khusus tab aktif
+  // Leaf nodes khusus tab aktif (jika ada indikator ditolak, tampilkan yang ditolak di bagian atas agar langsung terlihat)
   const currentLeafNodes = useMemo(() => {
-    return leafNodes.filter((n) => (n.ikaKode || 'IKA.01') === activeIka);
-  }, [leafNodes, activeIka]);
+    const filtered = leafNodes.filter((n) => (n.ikaKode || 'IKA.01') === activeIka);
+    if (!hasItemLevelRejections) return filtered;
+    return [...filtered].sort((a, b) => {
+      const aRej = rejectedNodeIdSet.has(a.id) ? 0 : 1;
+      const bRej = rejectedNodeIdSet.has(b.id) ? 0 : 1;
+      return aRej - bRej;
+    });
+  }, [leafNodes, activeIka, hasItemLevelRejections, rejectedNodeIdSet]);
 
   const markConfirmed = (nodeId: string) => {
     setInheritedIds((prev) => {
@@ -188,7 +239,6 @@ export function InputFormView({
     if (field === 'nilai_angka') {
       let parsedNumber: number | null = null;
       if (val.trim() !== '') {
-        // Normalisasi koma menjadi titik untuk desimal lokal Indonesia (misal: "3,85" -> "3.85")
         const normalized = val.replace(',', '.');
         const num = Number(normalized);
         parsedNumber = isNaN(num) ? null : num;
@@ -258,11 +308,12 @@ export function InputFormView({
           throw new Error(res.error);
         }
 
-        // Semua nilai yang disubmit otomatis terkonfirmasi untuk periode ini
         setInheritedIds(new Set());
         setStatusMsg({
           type: 'success',
-          text: `Laporan berhasil disubmit (${totalFilled} indikator) dan kalkulasi otomatis ${res.calculatedCount} node tersimpan! Menunggu persetujuan Super Admin.`,
+          text: isLaporanRejected
+            ? `Perbaikan laporan berhasil dikirim ulang (${totalFilled} indikator) dan kalkulasi ${res.calculatedCount} node diperbarui! Menunggu verifikasi ulang.`
+            : `Laporan berhasil disubmit (${totalFilled} indikator) dan kalkulasi otomatis ${res.calculatedCount} node tersimpan! Menunggu persetujuan Super Admin.`,
         });
 
         router.refresh();
@@ -280,6 +331,7 @@ export function InputFormView({
       const supabase = createClient();
 
       // 1. Dapatkan atau buat laporan record
+      // Jika laporan sedang berstatus REJECTED, pertahankan status REJECTED hingga tombol Submit Ulang ditekan
       let laporanId = laporan?.id;
       if (!laporanId) {
         const { data: newLap, error: errLap } = await supabase
@@ -295,7 +347,7 @@ export function InputFormView({
 
         if (errLap) throw errLap;
         laporanId = newLap.id;
-      } else {
+      } else if (!isLaporanRejected) {
         await supabase
           .from('laporan')
           .update({
@@ -306,19 +358,23 @@ export function InputFormView({
       }
 
       // 2. Simpan isi leaf node yang terisi ke laporan_isi
-      const rowsToUpsert = Object.entries(values)
-        .filter(
-          ([, v]) => v.nilai_angka !== null || (v.predikat_id !== null && v.predikat_id !== '')
-        )
-        .map(([nodeId, v]) => ({
-          laporan_id: laporanId,
-          node_id: nodeId,
-          nilai_angka: v.nilai_angka,
-          predikat_id: v.predikat_id,
-          keterangan: v.keterangan?.trim() || null,
-          berlaku_sampai: v.berlaku_sampai || null,
-          sumber: 'MANUAL',
-        }));
+      // Pada mode penolakan per indikator, simpan hanya indikator yang ditolak agar baris terkunci & status_review tidak berubah
+      const entriesToSave = Object.entries(values).filter(([nodeId, v]) => {
+        const hasVal = v.nilai_angka !== null || (v.predikat_id !== null && v.predikat_id !== '');
+        if (!hasVal) return false;
+        if (hasItemLevelRejections) return rejectedNodeIdSet.has(nodeId);
+        return true;
+      });
+
+      const rowsToUpsert = entriesToSave.map(([nodeId, v]) => ({
+        laporan_id: laporanId,
+        node_id: nodeId,
+        nilai_angka: v.nilai_angka,
+        predikat_id: v.predikat_id,
+        keterangan: v.keterangan?.trim() || null,
+        berlaku_sampai: v.berlaku_sampai || null,
+        sumber: 'MANUAL',
+      }));
 
       if (rowsToUpsert.length > 0) {
         const { error: errIsi } = await supabase
@@ -331,7 +387,9 @@ export function InputFormView({
       setInheritedIds(new Set());
       setStatusMsg({
         type: 'success',
-        text: `Draft formulir berhasil disimpan (${totalFilled} indikator terisi).`,
+        text: hasItemLevelRejections
+          ? `Draft perbaikan disimpan (${rowsToUpsert.length} indikator yang ditolak). Klik "Submit Ulang Perbaikan" jika sudah siap direview.`
+          : `Draft formulir berhasil disimpan (${totalFilled} indikator terisi).`,
       });
 
       router.refresh();
@@ -343,7 +401,6 @@ export function InputFormView({
     }
   };
 
-  // Hitung berapa indikator di tab aktif yang masih berstatus warisan abu-abu
   const activeInheritedCount = useMemo(
     () => currentLeafNodes.filter((n) => inheritedIds.has(n.id)).length,
     [currentLeafNodes, inheritedIds]
@@ -365,12 +422,21 @@ export function InputFormView({
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Status Laporan:{' '}
-            <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+            <span
+              className={`font-semibold ${
+                isLaporanRejected
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-indigo-600 dark:text-indigo-400'
+              }`}
+            >
               {laporan?.status ?? 'DRAFT'}
             </span>
             {previousPeriodeLabel && (
               <span className="ml-2 text-slate-400">
-                • Sandingan aktif: <strong className="text-slate-600 dark:text-slate-300">{previousPeriodeLabel}</strong>
+                • Sandingan aktif:{' '}
+                <strong className="text-slate-600 dark:text-slate-300">
+                  {previousPeriodeLabel}
+                </strong>
               </span>
             )}
           </p>
@@ -401,15 +467,84 @@ export function InputFormView({
               <button
                 onClick={() => handleSave(true)}
                 disabled={saving || submitting}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-sm shadow-indigo-500/20 disabled:opacity-50"
+                className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white transition-colors shadow-sm disabled:opacity-50 ${
+                  isLaporanRejected
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-500/20'
+                    : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-500/20'
+                }`}
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>{submitting ? 'Mengirim...' : 'Submit Laporan'}</span>
+                <span>
+                  {submitting
+                    ? 'Mengirim...'
+                    : isLaporanRejected
+                    ? 'Submit Ulang Perbaikan'
+                    : 'Submit Laporan'}
+                </span>
               </button>
             </div>
           )}
         </div>
       </div>
+
+      {/* Banner Penolakan Laporan & Daftar Indikator yang Ditolak (§20.3) */}
+      {isLaporanRejected && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h2 className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                Laporan Ditolak — Perlu Perbaikan Data
+              </h2>
+              {laporan?.catatan && (
+                <p className="text-xs text-rose-700 dark:text-rose-300">
+                  <strong>Catatan Reviewer:</strong> {laporan.catatan}
+                </p>
+              )}
+              {hasItemLevelRejections && (
+                <p className="text-[11px] text-rose-600/90 dark:text-rose-300/90">
+                  Hanya <strong>{rejectedNodes.length} indikator yang ditolak</strong> di bawah ini
+                  yang terbuka untuk diperbaiki. Indikator lain yang sudah sesuai otomatis terkunci.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {hasItemLevelRejections && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+              {rejectedNodes.map((node) => {
+                const reviewInfo = reviewStatusMap[node.id];
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onClick={() => node.ikaKode && setActiveIka(node.ikaKode)}
+                    className="text-left p-2.5 rounded-xl bg-white dark:bg-slate-900/90 border border-rose-200 dark:border-rose-800/80 hover:border-rose-400 transition-colors"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                        {node.kode}
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">
+                        <Scale className="w-2.5 h-2.5" />
+                        {node.bobotLabel || 'Bobot Induk'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-medium text-slate-800 dark:text-slate-200 mt-0.5 line-clamp-1">
+                      {node.nama}
+                    </p>
+                    {reviewInfo?.catatan_review && (
+                      <p className="text-[11px] text-rose-600 dark:text-rose-300 mt-1 italic">
+                        &ldquo;{reviewInfo.catatan_review}&rdquo;
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Status Feedback Banner */}
       {statusMsg && (
@@ -440,8 +575,8 @@ export function InputFormView({
         </div>
       )}
 
-      {/* Carry-Forward Notice Banner (jika ada nilai yang disalin dari periode sebelumnya) */}
-      {!isReadOnly && previousPeriodeLabel && inheritedIds.size > 0 && (
+      {/* Carry-Forward Notice Banner */}
+      {!isReadOnly && !hasItemLevelRejections && previousPeriodeLabel && inheritedIds.size > 0 && (
         <div className="p-3.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-start gap-2.5">
             <History className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400 mt-0.5" />
@@ -477,7 +612,7 @@ export function InputFormView({
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
         {visibleTabs.map((tab) => {
           const isActive = activeIka === tab.kode;
-          const count = ikaCounts[tab.kode] || { filled: 0, total: 0 };
+          const count = ikaCounts[tab.kode] || { filled: 0, total: 0, rejected: 0 };
           return (
             <button
               key={tab.kode}
@@ -490,6 +625,11 @@ export function InputFormView({
             >
               <Layers className="w-3.5 h-3.5 shrink-0" />
               <span>{tab.label}</span>
+              {count.rejected > 0 && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-rose-600 text-white font-bold">
+                  {count.rejected} Ditolak
+                </span>
+              )}
               <span
                 className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
                   isActive
@@ -514,7 +654,9 @@ export function InputFormView({
               {IKA_TABS.find((t) => t.kode === activeIka)?.desc} ({activeIka})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Isi realisasi data mentah triwulanan di bawah ini — sandingan periode lalu ditampilkan otomatis
+              {hasItemLevelRejections
+                ? 'Perbaiki hanya indikator bertanda DITOLAK di bawah ini, lalu klik Submit Ulang Perbaikan'
+                : 'Isi realisasi data mentah triwulanan di bawah ini — sandingan periode lalu ditampilkan otomatis'}
             </p>
           </div>
           <span className="text-xs font-mono text-slate-400">
@@ -531,7 +673,7 @@ export function InputFormView({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 font-semibold border-y border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-3 px-4 w-36">Kode &amp; Bobot</th>
+                  <th className="py-3 px-4 w-44">Kode &amp; Label Bobot</th>
                   <th className="py-3 px-4">Nama Indikator &amp; Analisis Target</th>
                   <th className="py-3 px-4 w-44 text-right">
                     Periode Lalu
@@ -560,20 +702,22 @@ export function InputFormView({
                   const prevVal = previousValues[node.id];
                   const isInherited = inheritedIds.has(node.id);
 
-                  // Evaluasi apakah realisasi di bawah target (untuk analisis penyebab §20.2)
+                  const reviewInfo = reviewStatusMap[node.id];
+                  const isNodeRejected = isLaporanRejected && rejectedNodeIdSet.has(node.id);
+                  const isRowLocked =
+                    isReadOnly || (hasItemLevelRejections && !isNodeRejected);
+
                   const targetCheck = cekDibawahTarget(node, nodeVal.nilai_angka, values);
                   const showNoteBox =
                     targetCheck.dibawahTarget ||
                     expandedNotes.has(node.id) ||
                     Boolean(nodeVal.keterangan && nodeVal.keterangan.trim() !== '');
 
-                  // Evaluasi masa berlaku untuk node PREDIKAT
                   const expiryInfo =
                     node.tipe_input === 'PREDIKAT'
                       ? evaluasiMasaBerlaku(nodeVal.berlaku_sampai)
                       : null;
 
-                  // Hitung delta numerik dibanding periode lalu
                   const deltaAngka =
                     node.tipe_input === 'ANGKA' &&
                     prevVal?.nilai_angka !== null &&
@@ -590,37 +734,82 @@ export function InputFormView({
                     <tr
                       key={node.id}
                       className={`align-top transition-colors ${
-                        targetCheck.dibawahTarget
+                        isNodeRejected
+                          ? 'bg-rose-50/70 dark:bg-rose-950/25'
+                          : isRowLocked && hasItemLevelRejections
+                          ? 'bg-slate-50/50 dark:bg-slate-900/40 opacity-70'
+                          : targetCheck.dibawahTarget
                           ? 'bg-amber-50/40 dark:bg-amber-950/15'
                           : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      {/* Kolom 1: Kode & Bobot */}
+                      {/* Kolom 1: Kode & Label Bobot (§20.3) */}
                       <td className="py-3.5 px-4">
-                        <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                          {node.kode}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1">
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                            {node.tipe_input}
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`font-mono font-bold ${
+                              isNodeRejected
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-indigo-600 dark:text-indigo-400'
+                            }`}
+                          >
+                            {node.kode}
                           </span>
-                          {Number(node.bobot) > 0 && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 font-semibold">
-                              Bobot {Math.round(Number(node.bobot) * 100)}%
+                          {isNodeRejected && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-600 text-white">
+                              DITOLAK
                             </span>
                           )}
                         </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold ${
+                              isNodeRejected
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300'
+                            }`}
+                          >
+                            <Scale className="w-2.5 h-2.5" />
+                            {node.bobotLabel ||
+                              (Number(node.bobot) > 0
+                                ? `Bobot ${Math.round(Number(node.bobot) * 100)}%`
+                                : 'Bobot Induk')}
+                          </span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                            {node.tipe_input}
+                          </span>
+                        </div>
                       </td>
 
-                      {/* Kolom 2: Nama Indikator + Analisis Target */}
+                      {/* Kolom 2: Nama Indikator, Catatan Penolakan, & Analisis Target */}
                       <td className="py-3.5 px-4">
-                        <p className="font-medium text-slate-900 dark:text-slate-100">
-                          {node.nama}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-medium text-slate-900 dark:text-slate-100">
+                            {node.nama}
+                          </p>
+                          {hasItemLevelRejections && !isNodeRejected && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/50">
+                              <Lock className="w-2.5 h-2.5" />
+                              Sudah Sesuai (Terkunci)
+                            </span>
+                          )}
+                        </div>
+
                         {node.catatan && (
                           <p className="text-[11px] text-slate-400 dark:text-slate-500 italic mt-0.5">
                             {node.catatan}
                           </p>
+                        )}
+
+                        {/* Catatan Penolakan Spesifik dari Reviewer (§20.3) */}
+                        {isNodeRejected && reviewInfo?.catatan_review && (
+                          <div className="mt-2 p-2.5 rounded-xl bg-rose-100/80 dark:bg-rose-950/70 border border-rose-300/80 dark:border-rose-800 text-[11px] text-rose-800 dark:text-rose-200 flex items-start gap-2">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                            <div>
+                              <strong className="font-bold">Catatan Penolakan Reviewer:</strong>{' '}
+                              {reviewInfo.catatan_review}
+                            </div>
+                          </div>
                         )}
 
                         {/* Info Target & Peringatan Di Bawah Target */}
@@ -651,14 +840,14 @@ export function InputFormView({
                             </label>
                             <textarea
                               rows={2}
-                              disabled={isReadOnly}
+                              disabled={isRowLocked}
                               value={nodeVal.keterangan ?? ''}
                               onChange={(e) =>
                                 handleInputChange(node.id, 'keterangan', e.target.value)
                               }
                               placeholder={
                                 targetCheck.dibawahTarget
-                                  ? 'Jelaskan kendala/penyebab realisasi belum memenuhi target (misal: kuota diklat ditunda, pendaftar kurang, dsb.)...'
+                                  ? 'Jelaskan kendala/penyebab realisasi belum memenuhi target...'
                                   : 'Tambahkan catatan/analisis capaian jika diperlukan...'
                               }
                               className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] border focus:outline-hidden focus:ring-2 resize-none disabled:opacity-60 ${
@@ -669,7 +858,7 @@ export function InputFormView({
                             />
                           </div>
                         ) : (
-                          !isReadOnly && (
+                          !isRowLocked && (
                             <button
                               type="button"
                               onClick={() => toggleNoteField(node.id)}
@@ -695,7 +884,6 @@ export function InputFormView({
                                 : prevVal.nilai_angka}
                             </div>
 
-                            {/* Indikator selisih vs periode lalu */}
                             {deltaAngka !== null && (
                               <div className="flex justify-end">
                                 {deltaAngka > 0 ? (
@@ -727,14 +915,14 @@ export function InputFormView({
                         )}
                       </td>
 
-                      {/* Kolom 4: Input Periode Ini (+ Masa Berlaku untuk PREDIKAT) */}
+                      {/* Kolom 4: Input Periode Ini */}
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex flex-col items-end gap-1.5">
                           {node.tipe_input === 'ANGKA' ? (
                             <input
                               type="text"
                               inputMode="decimal"
-                              disabled={isReadOnly}
+                              disabled={isRowLocked}
                               value={
                                 nodeVal.nilai_angka !== null && nodeVal.nilai_angka !== undefined
                                   ? nodeVal.nilai_angka
@@ -744,24 +932,28 @@ export function InputFormView({
                                 handleInputChange(node.id, 'nilai_angka', e.target.value)
                               }
                               placeholder={node.max_nilai ? `Maks: ${node.max_nilai}` : '0'}
-                              className={`w-40 px-3 py-1.5 rounded-lg text-right font-mono text-xs border focus:ring-2 focus:ring-indigo-500 focus:outline-hidden disabled:opacity-50 transition-colors ${
-                                isInherited
-                                  ? 'bg-slate-100/90 dark:bg-slate-800/40 text-slate-400 dark:text-slate-400 border-dashed border-slate-300 dark:border-slate-600'
-                                  : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white border-slate-200 dark:border-slate-700'
+                              className={`w-40 px-3 py-1.5 rounded-lg text-right font-mono text-xs border focus:ring-2 focus:outline-hidden disabled:opacity-55 transition-colors ${
+                                isNodeRejected
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-rose-400 dark:border-rose-600 focus:ring-rose-500'
+                                  : isInherited
+                                  ? 'bg-slate-100/90 dark:bg-slate-800/40 text-slate-400 dark:text-slate-400 border-dashed border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                                  : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
                               }`}
                             />
                           ) : node.tipe_input === 'PREDIKAT' ? (
                             <>
                               <select
-                                disabled={isReadOnly}
+                                disabled={isRowLocked}
                                 value={nodeVal.predikat_id ?? ''}
                                 onChange={(e) =>
                                   handleInputChange(node.id, 'predikat_id', e.target.value)
                                 }
-                                className={`w-48 px-2.5 py-1.5 rounded-lg text-xs border focus:ring-2 focus:ring-indigo-500 focus:outline-hidden disabled:opacity-50 transition-colors ${
-                                  isInherited
-                                    ? 'bg-slate-100/90 dark:bg-slate-800/40 text-slate-400 dark:text-slate-400 border-dashed border-slate-300 dark:border-slate-600'
-                                    : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white border-slate-200 dark:border-slate-700'
+                                className={`w-48 px-2.5 py-1.5 rounded-lg text-xs border focus:ring-2 focus:outline-hidden disabled:opacity-55 transition-colors ${
+                                  isNodeRejected
+                                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-rose-400 dark:border-rose-600 focus:ring-rose-500'
+                                    : isInherited
+                                    ? 'bg-slate-100/90 dark:bg-slate-800/40 text-slate-400 dark:text-slate-400 border-dashed border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                                    : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
                                 }`}
                               >
                                 <option value="">Pilih Predikat</option>
@@ -772,7 +964,6 @@ export function InputFormView({
                                 ))}
                               </select>
 
-                              {/* Input Masa Berlaku Akreditasi (§20.2) */}
                               <div className="w-48 text-left">
                                 <label className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
                                   <Clock className="w-3 h-3" />
@@ -780,16 +971,15 @@ export function InputFormView({
                                 </label>
                                 <input
                                   type="date"
-                                  disabled={isReadOnly}
+                                  disabled={isRowLocked}
                                   value={nodeVal.berlaku_sampai ?? ''}
                                   onChange={(e) =>
                                     handleInputChange(node.id, 'berlaku_sampai', e.target.value)
                                   }
-                                  className="w-full px-2 py-1 rounded-lg text-[11px] font-mono bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden disabled:opacity-50"
+                                  className="w-full px-2 py-1 rounded-lg text-[11px] font-mono bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden disabled:opacity-55"
                                 />
                               </div>
 
-                              {/* Badge Status Masa Berlaku */}
                               {expiryInfo && (
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -812,8 +1002,7 @@ export function InputFormView({
                             <span className="text-slate-400 italic">Dihitung otomatis</span>
                           )}
 
-                          {/* Label & tombol konfirmasi cepat untuk nilai warisan abu-abu */}
-                          {isInherited && !isReadOnly && (
+                          {isInherited && !isRowLocked && (
                             <button
                               type="button"
                               onClick={() => markConfirmed(node.id)}

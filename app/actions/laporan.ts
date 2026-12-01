@@ -80,6 +80,7 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
         .update({
           status: 'SUBMITTED',
           submitted_at: new Date().toISOString(),
+          catatan: null,
         })
         .eq('id', laporanId);
 
@@ -87,6 +88,7 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
     }
 
     // 3. Simpan isi leaf node ke laporan_isi (termasuk keterangan analisis & masa berlaku akreditasi)
+    // Saat disubmit ulang, status_review dan catatan_review direset ke 'OK' agar siap direview kembali
     const rowsToUpsert = Object.entries(payload.values)
       .filter(([, v]) => v.nilai_angka !== null || (v.predikat_id !== null && v.predikat_id !== ''))
       .map(([nodeId, v]) => ({
@@ -96,6 +98,8 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
         predikat_id: v.predikat_id,
         keterangan: v.keterangan?.trim() || null,
         berlaku_sampai: v.berlaku_sampai || null,
+        status_review: 'OK',
+        catatan_review: null,
         sumber: 'MANUAL',
       }));
 
@@ -183,14 +187,22 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
   }
 }
 
+export interface RejectedItemNote {
+  isiId: string;
+  nodeId: string;
+  kode?: string;
+  catatan: string;
+}
+
 /**
- * Memproses verifikasi laporan (Setujui atau Tolak dengan catatan revisi)
+ * Memproses verifikasi laporan (Setujui atau Tolak dengan catatan revisi global & per indikator §20.3)
  * Mencatat hasil verifikasi ke Audit Trail secara transparan.
  */
 export async function reviewLaporanAction(
   laporanId: string,
   status: 'APPROVED' | 'REJECTED',
-  catatan?: string
+  catatan?: string,
+  rejectedItems?: RejectedItemNote[]
 ) {
   try {
     const supabase = await createClient();
@@ -215,18 +227,65 @@ export async function reviewLaporanAction(
       return { success: false, error: 'Hanya Admin Pusat dan Super Admin yang berwenang memverifikasi laporan.' };
     }
 
+    const validRejectedItems = (rejectedItems || []).filter((item) => item.isiId);
+
+    // Susun ringkasan catatan global pada header laporan
+    let globalCatatan: string | null = null;
+    if (status === 'REJECTED') {
+      const trimmed = catatan?.trim() || '';
+      if (trimmed) {
+        globalCatatan = trimmed;
+      } else if (validRejectedItems.length > 0) {
+        const kodeList = validRejectedItems
+          .map((i) => i.kode || i.nodeId)
+          .slice(0, 5)
+          .join(', ');
+        const suffix = validRejectedItems.length > 5 ? ', dll.' : '';
+        globalCatatan = `Perlu perbaikan pada ${validRejectedItems.length} indikator (${kodeList}${suffix}).`;
+      } else {
+        globalCatatan = 'Perlu perbaikan data.';
+      }
+    }
+
     const { data: lap, error: lapErr } = await adminClient
       .from('laporan')
       .update({
         status,
         reviewed_by: user.id,
-        catatan: status === 'REJECTED' ? (catatan?.trim() || 'Perlu perbaikan data.') : null,
+        catatan: globalCatatan,
       })
       .eq('id', laporanId)
       .select('*, upt:upt_id(*), periode:periode_id(*)')
       .single();
 
     if (lapErr) throw lapErr;
+
+    // Reset status_review seluruh item laporan ini ke 'OK' terlebih dahulu
+    const { error: resetErr } = await adminClient
+      .from('laporan_isi')
+      .update({
+        status_review: 'OK',
+        catatan_review: null,
+      })
+      .eq('laporan_id', laporanId);
+
+    if (resetErr) throw resetErr;
+
+    // Jika REJECTED dengan indikator spesifik, tandai setiap baris yang ditolak beserta catatannya
+    if (status === 'REJECTED' && validRejectedItems.length > 0) {
+      await Promise.all(
+        validRejectedItems.map((item) =>
+          adminClient
+            .from('laporan_isi')
+            .update({
+              status_review: 'REJECTED',
+              catatan_review: item.catatan.trim() || globalCatatan || 'Perlu perbaikan data.',
+            })
+            .eq('id', item.isiId)
+            .eq('laporan_id', laporanId)
+        )
+      );
+    }
 
     const uptKode = lap?.upt?.kode || 'UPT';
     const periodeDesc = lap?.periode ? `Tahun ${lap.periode.tahun} TW ${lap.periode.triwulan}` : '';
@@ -242,16 +301,22 @@ export async function reviewLaporanAction(
       keterangan:
         status === 'APPROVED'
           ? `${profile.nama} menyetujui laporan ${uptKode} (${periodeDesc})`
-          : `${profile.nama} menolak laporan ${uptKode} (${periodeDesc}). Catatan: ${catatan?.trim() || 'Perlu perbaikan data'}`,
+          : `${profile.nama} menolak laporan ${uptKode} (${periodeDesc}). Catatan: ${globalCatatan}`,
       detail: {
         laporanId,
         status,
-        catatan: catatan?.trim() || null,
+        catatan: globalCatatan,
+        rejectedItemsCount: validRejectedItems.length,
+        rejectedItems: validRejectedItems.map((i) => ({
+          kode: i.kode,
+          catatan: i.catatan.trim(),
+        })),
         uptKode,
       },
     });
 
     revalidatePath('/laporan');
+    revalidatePath('/input');
     revalidatePath('/audit-log');
     revalidatePath('/dashboard');
     return { success: true };

@@ -69,6 +69,8 @@ export interface Laporan {
   periode?: Periode;
 }
 
+export type StatusReviewItem = 'OK' | 'REJECTED';
+
 export interface LaporanIsi {
   id: string;
   laporan_id: string;
@@ -78,6 +80,8 @@ export interface LaporanIsi {
   sumber: 'MANUAL' | 'API';
   keterangan: string | null;
   berlaku_sampai?: string | null;
+  status_review?: StatusReviewItem;
+  catatan_review?: string | null;
   updated_at?: string;
 }
 

@@ -1,5 +1,10 @@
 import { createClient, createAdminClient } from '@/lib/supabase/server';
-import { InputFormView, type InputFormValueMap } from '@/components/ika/InputFormView';
+import {
+  InputFormView,
+  type InputFormValueMap,
+  type ItemReviewStatusMap,
+} from '@/components/ika/InputFormView';
+import { hitungLabelBobotNode } from '@/lib/ika/calculations';
 import type { IndikatorNode, PredikatKonversi, Laporan, Upt, Periode } from '@/lib/types';
 import { redirect } from 'next/navigation';
 
@@ -117,6 +122,7 @@ export default async function InputPeriodePage({
         ...leaf,
         ikaKode: cur?.kode || 'IKA.01',
         ikaNama: cur?.nama || 'Indikator Kinerja Antara',
+        bobotLabel: hitungLabelBobotNode(leaf.id, nodeMap),
       };
     })
     .sort((a, b) => {
@@ -136,8 +142,9 @@ export default async function InputPeriodePage({
 
   const laporan = laporanData as Laporan | null;
 
-  // 5. Ambil nilai periode ini (jika sudah pernah disimpan)
+  // 5. Ambil nilai periode ini & status review per indikator (jika ada)
   const initialValues: InputFormValueMap = {};
+  const reviewStatusMap: ItemReviewStatusMap = {};
   if (laporan) {
     const { data: isiData } = await supabase
       .from('laporan_isi')
@@ -150,6 +157,10 @@ export default async function InputPeriodePage({
         predikat_id: isi.predikat_id,
         keterangan: isi.keterangan ?? null,
         berlaku_sampai: isi.berlaku_sampai ?? null,
+      };
+      reviewStatusMap[isi.node_id] = {
+        status_review: isi.status_review === 'REJECTED' ? 'REJECTED' : 'OK',
+        catatan_review: isi.catatan_review ?? null,
       };
     });
   }
@@ -209,6 +220,7 @@ export default async function InputPeriodePage({
       leafNodes={leafNodes}
       predikatList={predikatList}
       initialValues={initialValues}
+      reviewStatusMap={reviewStatusMap}
       previousValues={previousValues}
       previousPeriodeLabel={previousPeriodeLabel}
       allowedIkas={allowedIkas}

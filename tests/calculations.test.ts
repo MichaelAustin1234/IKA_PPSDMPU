@@ -23,6 +23,7 @@ import {
   hitungRingkasanDashboard,
   cekDibawahTarget,
   evaluasiMasaBerlaku,
+  hitungLabelBobotNode,
 } from '../lib/ika/calculations';
 
 describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
@@ -353,6 +354,22 @@ describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
     expect(evaluasiMasaBerlaku('2026-09-01', refDate)?.status).toBe('SEGERA_BERAKHIR');
     expect(evaluasiMasaBerlaku('2028-06-01', refDate)?.status).toBe('AKTIF');
     expect(evaluasiMasaBerlaku(null, refDate)).toBeNull();
+  });
+
+  // Test 23: Label Bobot Indikator untuk Review & Penolakan (§20.3)
+  it('23. Menghasilkan label bobot langsung maupun rujukan komponen induk untuk leaf pembantu', () => {
+    const map = new Map([
+      ['ika1', { id: 'ika1', parent_id: null, kode: 'IKA.01', level: 'IKA' as const, bobot: 1 }],
+      ['kompA', { id: 'kompA', parent_id: 'ika1', kode: 'IKA.01.A', level: 'KOMPONEN' as const, bobot: 0.2 }],
+      ['leafLulus', { id: 'leafLulus', parent_id: 'kompA', kode: 'A_LULUS', level: 'LEAF' as const, bobot: 0 }],
+      ['leafC1', { id: 'leafC1', parent_id: 'kompA', kode: 'C.1', level: 'LEAF' as const, bobot: 0.8 }],
+      ['ika5', { id: 'ika5', parent_id: null, kode: 'IKA.05', level: 'IKA' as const, bobot: 1 }],
+      ['leafAsn', { id: 'leafAsn', parent_id: 'ika5', kode: 'IKA.05.PPIC', level: 'LEAF' as const, bobot: 0 }],
+    ]);
+
+    expect(hitungLabelBobotNode('leafC1', map)).toBe('Bobot 80%');
+    expect(hitungLabelBobotNode('leafLulus', map)).toBe('IKA.01.A (Bobot 20%)');
+    expect(hitungLabelBobotNode('leafAsn', map)).toBe('Rata-rata IKA.05');
   });
 });
 
