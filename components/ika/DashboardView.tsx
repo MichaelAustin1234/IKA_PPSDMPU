@@ -27,22 +27,28 @@ import {
   Info,
   FileCheck2,
   Clock,
+  Layers,
+  Users,
 } from 'lucide-react';
 import type { Upt, Periode, Profile } from '@/lib/types';
 import {
-  hitungRingkasanDashboard,
+  hitungAgregasiNasional,
   type NodeMetadata,
   type DashboardLaporanRef,
+  type DashboardLaporanIsiRow,
   type DashboardHasilRow,
   type StatusCapaian,
+  type UptKontribusiItem,
 } from '@/lib/ika/calculations';
 
 interface DashboardViewProps {
   uptList: Upt[];
   periodeList: Periode[];
   currentProfile: Profile;
-  dashboardNodes: NodeMetadata[];
+  allNodes: NodeMetadata[];
+  predikatMap: Record<string, number>;
   laporanPeriode: DashboardLaporanRef[];
+  laporanIsiPeriode: DashboardLaporanIsiRow[];
   hasilHitungPeriode: DashboardHasilRow[];
   activePeriodeKey?: string;
 }
@@ -62,8 +68,10 @@ export function DashboardView({
   uptList,
   periodeList,
   currentProfile,
-  dashboardNodes,
+  allNodes,
+  predikatMap,
   laporanPeriode,
+  laporanIsiPeriode,
   hasilHitungPeriode,
   activePeriodeKey,
 }: DashboardViewProps) {
@@ -76,6 +84,10 @@ export function DashboardView({
   // Mode Radar: 'ALL_IKA' untuk Ringkasan 6 IKA, atau kode IKA spesifik ('IKA.01'..'IKA.06') untuk Drill-Down Detail
   const [radarMode, setRadarMode] = useState<string>('ALL_IKA');
 
+  // Pilihan heading komponen untuk melihat kontribusi UPT spesifik (atau 'TOTAL_IKA' untuk total IKA terpilih)
+  const [selectedKomponenForKontribusi, setSelectedKomponenForKontribusi] =
+    useState<string>('TOTAL_IKA');
+
   // Filter status laporan: false = Approved + Submitted (real-time), true = hanya Approved
   const [onlyApproved, setOnlyApproved] = useState<boolean>(false);
 
@@ -84,15 +96,37 @@ export function DashboardView({
     periodeList.find((p) => p.status === 'BUKA') ||
     periodeList[0];
 
-  // Kalkulasi agregat real-time menggunakan engine lib/ika/calculations.ts
-  const { summary, totalLaporanTercakup, totalApproved, totalSubmitted } = useMemo(
+  // Kalkulasi agregat nasional pooled (SUM/AVG di heading komponen) & kontribusi UPT (§20.4)
+  const { summary, totalLaporanTercakup, totalApproved, totalSubmitted, isPooledNational } = useMemo(
     () =>
-      hitungRingkasanDashboard(dashboardNodes, laporanPeriode, hasilHitungPeriode, {
-        filterUptId: selectedUpt,
-        onlyApproved,
-      }),
-    [dashboardNodes, laporanPeriode, hasilHitungPeriode, selectedUpt, onlyApproved]
+      hitungAgregasiNasional(
+        allNodes,
+        uptList,
+        laporanPeriode,
+        laporanIsiPeriode,
+        hasilHitungPeriode,
+        predikatMap,
+        {
+          filterUptId: selectedUpt,
+          onlyApproved,
+        }
+      ),
+    [
+      allNodes,
+      uptList,
+      laporanPeriode,
+      laporanIsiPeriode,
+      hasilHitungPeriode,
+      predikatMap,
+      selectedUpt,
+      onlyApproved,
+    ]
   );
+
+  const handleSelectRadarMode = (mode: string) => {
+    setRadarMode(mode);
+    setSelectedKomponenForKontribusi('TOTAL_IKA');
+  };
 
   // IKA yang sedang dipilih dalam mode Detail (null jika mode Ringkasan 6 IKA)
   const selectedIkaDetail = useMemo(
@@ -100,7 +134,7 @@ export function DashboardView({
     [radarMode, summary]
   );
 
-  // Item aktif untuk metrik & donut (mengikuti apakah sedang melihat 6 IKA atau Detail Komponen)
+  // Item aktif untuk metrik & donut
   const activeItems = useMemo(() => {
     if (selectedIkaDetail) {
       return selectedIkaDetail.komponen.map((k) => ({
@@ -120,7 +154,6 @@ export function DashboardView({
     }));
   }, [selectedIkaDetail, summary]);
 
-  // Hitung metrik agregat
   const rataRataCapaian = useMemo(() => {
     if (selectedIkaDetail) return selectedIkaDetail.skor;
     const withData = summary.filter((s) => s.hasData);
@@ -161,11 +194,42 @@ export function DashboardView({
     }));
   }, [selectedIkaDetail, summary]);
 
-  // Skala maksimal Radar dinamis (minimal 100, membesar kelipatan 20 jika ada IKA non-cap > 100)
   const maxRadarDomain = useMemo(() => {
     const highest = Math.max(100, ...radarData.map((d) => d.skor));
     return Math.ceil(highest / 20) * 20;
   }, [radarData]);
+
+  // Daftar kontribusi UPT aktif pada Panel Kontribusi Nasional (§20.4)
+  const activeKontribusiList: {
+    title: string;
+    subtitle: string;
+    items: UptKontribusiItem[];
+  } | null = useMemo(() => {
+    if (selectedUpt !== 'ALL' || !isPooledNational || !selectedIkaDetail) return null;
+
+    if (selectedKomponenForKontribusi === 'TOTAL_IKA') {
+      return {
+        title: `Kontribusi per UPT terhadap ${selectedIkaDetail.kode}`,
+        subtitle:
+          'Akumulasi sumbangan poin terbobot tiap UPT dari seluruh heading komponen (data mentah digabung dulu lalu dibobotkan)',
+        items: selectedIkaDetail.kontribusiUpt || [],
+      };
+    }
+
+    const komp = selectedIkaDetail.komponen.find(
+      (k) => k.nodeId === selectedKomponenForKontribusi
+    );
+    if (!komp) return null;
+
+    return {
+      title: `Kontribusi per UPT — ${komp.kode} (${komp.nama})`,
+      subtitle:
+        komp.metodeAgregasi === 'SUM'
+          ? `Metode SUM: data mentah seluruh UPT dijumlahkan dulu di heading komponen (Bobot ${Math.round(komp.bobot * 100)}%)`
+          : `Metode AVG: skor/predikat seluruh UPT dirata-ratakan di heading komponen (Bobot ${Math.round(komp.bobot * 100)}%)`,
+      items: komp.kontribusiUpt || [],
+    };
+  }, [selectedUpt, isPooledNational, selectedIkaDetail, selectedKomponenForKontribusi]);
 
   const pieData = [
     { name: 'Tercapai (≥100%)', value: totalTercapai, color: '#10B981' },
@@ -218,19 +282,26 @@ export function DashboardView({
       {/* Top Header & Filters */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Dashboard Capaian Kinerja Antara (IKA)
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Dashboard Capaian Kinerja Antara (IKA)
+            </h1>
+            {isPooledNational && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+                <Layers className="w-3 h-3" />
+                Agregasi Gabungan UPT (SUM/AVG)
+              </span>
+            )}
+          </div>
           <p className="text-xs md:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {selectedUpt === 'ALL'
-              ? 'Monitoring real-time agregat nasional 6 IKA PPSDMPU'
+              ? 'Ringkasan gabungan seluruh UPT dihitung dari heading komponen beserta porsi kontribusi tiap UPT'
               : `Monitoring real-time capaian unit: ${selectedUptObj?.nama || currentProfile.upt?.nama || 'UPT'}`}
           </p>
         </div>
 
         {/* Filter Controls */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* UPT Selector (Only for Super Admin, Admin Pusat & Pimpinan) */}
           {currentProfile.role !== 'ADMIN_UPT' && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs shadow-2xs">
               <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -251,7 +322,7 @@ export function DashboardView({
             </div>
           )}
 
-          {/* Toggle Status Data: Approved + Submitted vs Approved Only */}
+          {/* Toggle Status Data */}
           <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px]">
             <button
               type="button"
@@ -277,7 +348,7 @@ export function DashboardView({
             </button>
           </div>
 
-          {/* Info Periode Sesi Login (Read-Only) */}
+          {/* Info Periode Sesi Login */}
           {currentPeriode && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs shadow-2xs">
               <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -292,7 +363,7 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Empty State Notice jika belum ada laporan tersubmit/approved */}
+      {/* Empty State Notice */}
       {totalLaporanTercakup === 0 && (
         <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 flex items-start gap-3 text-xs text-indigo-900 dark:text-indigo-200">
           <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
@@ -302,7 +373,7 @@ export function DashboardView({
               {onlyApproved ? 'berstatus Approved' : 'yang disubmit atau disetujui'} pada periode ini.
             </p>
             <p className="text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
-              Grafik dan skor di bawah akan terisi otomatis secara real-time segera setelah Admin UPT atau Admin Pusat mengirimkan laporan.
+              Grafik, skor gabungan nasional, dan kontribusi per UPT akan terisi otomatis secara real-time segera setelah laporan dikirimkan.
             </p>
           </div>
         </div>
@@ -310,7 +381,6 @@ export function DashboardView({
 
       {/* Metric Cards Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Rata-Rata / Skor IKA Aktif */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
             <span className="text-xs font-medium">
@@ -330,7 +400,6 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Tercapai */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
             <span className="text-xs font-medium">Tercapai (≥ 100%)</span>
@@ -346,7 +415,6 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Mendekati */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
             <span className="text-xs font-medium">Mendekati (80 - 99%)</span>
@@ -362,7 +430,6 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Kritis */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
             <span className="text-xs font-medium">Kritis (&lt; 80%)</span>
@@ -381,7 +448,6 @@ export function DashboardView({
 
       {/* Visualisasi Charts (Radar Chart + Donut Distribution) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Interactive Radar Chart (2 Kolom) */}
         <div className="lg:col-span-2 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2">
@@ -397,17 +463,17 @@ export function DashboardView({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {selectedIkaDetail
                     ? selectedIkaDetail.nama
-                    : 'Pilih salah satu IKA di samping untuk melihat detail komponennya'}
+                    : 'Pilih salah satu IKA di bawah untuk melihat detail komponen & kontribusi tiap UPT'}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Mode Switcher Pills: Semua IKA (1-6) vs Detail IKA.01..IKA.06 */}
+          {/* Mode Switcher Pills */}
           <div className="flex flex-wrap items-center gap-1.5 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800/80">
             <button
               type="button"
-              onClick={() => setRadarMode('ALL_IKA')}
+              onClick={() => handleSelectRadarMode('ALL_IKA')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
                 radarMode === 'ALL_IKA'
                   ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-500/20'
@@ -422,7 +488,7 @@ export function DashboardView({
                 <button
                   key={ika.kode}
                   type="button"
-                  onClick={() => setRadarMode(ika.kode)}
+                  onClick={() => handleSelectRadarMode(ika.kode)}
                   className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
                     isSelected
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-500/20'
@@ -467,9 +533,7 @@ export function DashboardView({
                     fill="#4F46E5"
                     fillOpacity={0.26}
                   />
-                  <Legend
-                    wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
-                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                   <Tooltip
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) return null;
@@ -512,7 +576,7 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Donut Distribution & Reporting Progress (1 Kolom) */}
+        {/* Donut Distribution & Reporting Progress */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
@@ -588,7 +652,6 @@ export function DashboardView({
               </div>
             )}
 
-            {/* Status Pelaporan Masuk */}
             <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/60 grid grid-cols-2 gap-2">
               <div className="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/50 dark:border-emerald-900/50">
                 <div className="flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400 font-medium">
@@ -612,21 +675,21 @@ export function DashboardView({
       </div>
 
       {/* Tabel Rincian: Ringkasan 6 IKA ATAU Detail Komponen IKA Terpilih */}
-      <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+      <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-5">
         {selectedIkaDetail ? (
           <>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <button
                   type="button"
-                  onClick={() => setRadarMode('ALL_IKA')}
+                  onClick={() => handleSelectRadarMode('ALL_IKA')}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline mb-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   Kembali ke Ringkasan 6 IKA
                 </button>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Rincian Komponen {selectedIkaDetail.kode} — {selectedIkaDetail.nama}
+                  Rincian Heading Komponen {selectedIkaDetail.kode} — {selectedIkaDetail.nama}
                 </h2>
               </div>
               <div className="flex items-center gap-2">
@@ -643,7 +706,8 @@ export function DashboardView({
                 <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 font-semibold border-y border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Kode</th>
-                    <th className="py-3 px-4">Nama Komponen / Unit</th>
+                    <th className="py-3 px-4">Heading Komponen / Unit</th>
+                    <th className="py-3 px-4 text-center">Agregasi</th>
                     <th className="py-3 px-4 text-center">Bobot</th>
                     <th className="py-3 px-4 text-center">Laporan Masuk</th>
                     <th className="py-3 px-4 text-right w-44">Skor Capaian</th>
@@ -652,59 +716,173 @@ export function DashboardView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {selectedIkaDetail.komponen.map((komp) => (
-                    <tr
-                      key={komp.nodeId}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="py-3.5 px-4 font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                        {komp.kode}
-                      </td>
-                      <td className="py-3.5 px-4 font-medium text-slate-900 dark:text-slate-100">
-                        {komp.nama}
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <span className="inline-block px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          {Math.round(komp.bobot * 100)}%
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-center font-mono text-slate-600 dark:text-slate-300">
-                        {komp.jumlahUptMelapor} unit
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-2.5">
-                          <div className="w-20 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${getProgressBarColor(komp.status, komp.hasData)}`}
-                              style={{ width: `${Math.min(100, komp.skor)}%` }}
-                            />
-                          </div>
-                          <span className="font-bold text-slate-900 dark:text-white font-mono w-14">
-                            {komp.hasData ? `${komp.skor}%` : '-'}
+                  {selectedIkaDetail.komponen.map((komp) => {
+                    const isActiveKomp = selectedKomponenForKontribusi === komp.nodeId;
+                    return (
+                      <tr
+                        key={komp.nodeId}
+                        onClick={() =>
+                          selectedUpt === 'ALL' &&
+                          isPooledNational &&
+                          setSelectedKomponenForKontribusi(komp.nodeId)
+                        }
+                        className={`transition-colors ${
+                          selectedUpt === 'ALL' && isPooledNational ? 'cursor-pointer' : ''
+                        } ${
+                          isActiveKomp
+                            ? 'bg-indigo-50/70 dark:bg-indigo-950/30'
+                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="py-3.5 px-4 font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                          {komp.kode}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-slate-900 dark:text-slate-100">
+                          {komp.nama}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold ${
+                              komp.metodeAgregasi === 'SUM'
+                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                                : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                            }`}
+                          >
+                            {komp.metodeAgregasi}
                           </span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-700 dark:text-slate-300">
-                        {komp.hasData ? komp.skorTerbobot : '-'}
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        {getStatusBadge(komp.status, komp.hasData)}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <span className="inline-block px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                            {Math.round(komp.bobot * 100)}%
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-center font-mono text-slate-600 dark:text-slate-300">
+                          {komp.jumlahUptMelapor} unit
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="flex items-center justify-end gap-2.5">
+                            <div className="w-20 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${getProgressBarColor(komp.status, komp.hasData)}`}
+                                style={{ width: `${Math.min(100, komp.skor)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-slate-900 dark:text-white font-mono w-14">
+                              {komp.hasData ? `${komp.skor}%` : '-'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-700 dark:text-slate-300">
+                          {komp.hasData ? komp.skorTerbobot : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          {getStatusBadge(komp.status, komp.hasData)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            {/* Panel Kontribusi per UPT pada Mode Agregat Nasional (§20.4) */}
+            {activeKontribusiList && (
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/70 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                      <Users className="w-3.5 h-3.5" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                        {activeKontribusiList.title}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {activeKontribusiList.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Pill Switcher Kontribusi Total IKA vs per Heading Komponen */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedKomponenForKontribusi('TOTAL_IKA')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        selectedKomponenForKontribusi === 'TOTAL_IKA'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Total {selectedIkaDetail.kode}
+                    </button>
+                    {selectedIkaDetail.komponen.map((k) => (
+                      <button
+                        key={k.nodeId}
+                        type="button"
+                        onClick={() => setSelectedKomponenForKontribusi(k.nodeId)}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          selectedKomponenForKontribusi === k.nodeId
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                        }`}
+                      >
+                        {k.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeKontribusiList.items.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">
+                    Belum ada UPT yang mengirimkan data pada bagian ini.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {activeKontribusiList.items.map((item) => (
+                      <div
+                        key={item.uptId}
+                        className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 mr-1.5">
+                              {item.uptKode}
+                            </span>
+                            <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                              {item.uptNama}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-mono font-extrabold text-indigo-700 dark:text-indigo-300">
+                            {item.kontribusiPersen}%
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all"
+                            style={{ width: `${Math.min(100, item.kontribusiPersen)}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span>Sumbangan Poin: +{item.sumbanganPoin}</span>
+                          <span>Skor Lokal UPT: {item.skorUpt}%</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         ) : (
           <>
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   Tabel Rincian 6 Indikator Kinerja Antara (IKA)
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Klik salah satu baris IKA untuk melihat grafik radar & rincian komponennya
+                  Klik salah satu baris IKA untuk melihat radar komponen &amp; porsi kontribusi masing-masing UPT
                 </p>
               </div>
             </div>
@@ -715,7 +893,7 @@ export function DashboardView({
                     <th className="py-3 px-4">Kode</th>
                     <th className="py-3 px-4">Nama Indikator</th>
                     <th className="py-3 px-4 text-center">Komponen</th>
-                    <th className="py-3 px-4 text-center">Laporan Masuk</th>
+                    <th className="py-3 px-4 text-center">UPT Melapor</th>
                     <th className="py-3 px-4 text-right w-44">Skor Capaian</th>
                     <th className="py-3 px-4 text-center">Status</th>
                     <th className="py-3 px-4 text-right">Detail</th>
@@ -725,14 +903,31 @@ export function DashboardView({
                   {summary.map((item) => (
                     <tr
                       key={item.kode}
-                      onClick={() => setRadarMode(item.kode)}
+                      onClick={() => handleSelectRadarMode(item.kode)}
                       className="hover:bg-indigo-50/40 dark:hover:bg-slate-800/60 transition-colors cursor-pointer group"
                     >
                       <td className="py-3.5 px-4 font-mono font-bold text-indigo-600 dark:text-indigo-400">
                         {item.kode}
                       </td>
-                      <td className="py-3.5 px-4 font-medium text-slate-900 dark:text-slate-100">
-                        {item.nama}
+                      <td className="py-3.5 px-4">
+                        <p className="font-medium text-slate-900 dark:text-slate-100">{item.nama}</p>
+                        {isPooledNational && item.kontribusiUpt && item.kontribusiUpt.length > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {item.kontribusiUpt.slice(0, 3).map((c) => (
+                              <span
+                                key={c.uptId}
+                                className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              >
+                                {c.uptKode} {c.kontribusiPersen}%
+                              </span>
+                            ))}
+                            {item.kontribusiUpt.length > 3 && (
+                              <span className="text-[10px] text-slate-400">
+                                +{item.kontribusiUpt.length - 3} lainnya
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-center font-mono text-slate-600 dark:text-slate-300">
                         {item.komponen.length}

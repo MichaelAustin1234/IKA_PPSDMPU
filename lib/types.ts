@@ -20,6 +20,7 @@ export interface Profile {
 
 export type NodeLevel = 'SKA' | 'IKA' | 'KOMPONEN' | 'SUB' | 'LEAF';
 export type TipeInput = 'ANGKA' | 'PREDIKAT' | 'TURUNAN';
+export type MetodeAgregasi = 'SUM' | 'AVG';
 
 export interface IndikatorNode {
   id: string;
@@ -29,6 +30,7 @@ export interface IndikatorNode {
   level: NodeLevel;
   bobot: number;
   tipe_input: TipeInput;
+  metode_agregasi?: MetodeAgregasi;
   cap_100: boolean;
   min_nilai: number | null;
   max_nilai: number | null;

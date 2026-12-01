@@ -6,6 +6,7 @@ import type {
   NodeMetadata,
   DashboardLaporanRef,
   DashboardHasilRow,
+  DashboardLaporanIsiRow,
 } from '@/lib/ika/calculations';
 
 export default async function DashboardPage() {
@@ -18,28 +19,32 @@ export default async function DashboardPage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // 1. Fetch data master UPT, Periode, Profil User, dan Pohon Indikator
+  // 1. Fetch data master UPT, Periode, Profil User, Pohon Indikator lengkap, & Master Predikat
   const [
     { data: uptData },
     { data: periodeData },
     { data: profileData },
     { data: nodesData },
+    { data: predikatData },
   ] = await Promise.all([
     adminClient.from('upt').select('*').order('kode'),
     adminClient.from('periode').select('*').order('tahun').order('triwulan'),
     user
       ? supabase.from('profiles').select('*, upt:upt_id(*)').eq('id', user.id).single()
       : Promise.resolve({ data: null }),
-    adminClient
-      .from('indikator_node')
-      .select(
-        'id, parent_id, kode, nama, level, bobot, tipe_input, cap_100, min_nilai, max_nilai, max_ref_node_id, max_persen, urutan'
-      )
-      .order('urutan'),
+    adminClient.from('indikator_node').select('*').order('urutan'),
+    adminClient.from('predikat_konversi').select('id, skor'),
   ]);
 
   const uptList: Upt[] = (uptData as Upt[]) || [];
   const periodeList: Periode[] = (periodeData as Periode[]) || [];
+  const allNodes: NodeMetadata[] = (nodesData as NodeMetadata[]) || [];
+
+  const predikatMap: Record<string, number> = {};
+  (predikatData || []).forEach((p) => {
+    predikatMap[p.id] = Number(p.skor);
+  });
+
   const currentProfile: Profile = profileData
     ? {
         id: profileData.id,
@@ -61,16 +66,9 @@ export default async function DashboardPage() {
     periodeList.find((p) => p.status === 'BUKA') ||
     periodeList[0];
 
-  // Saring hanya node level IKA beserta anak langsungnya (KOMPONEN / unit IKA.05) agar payload ringkas
-  const rawNodes = (nodesData as NodeMetadata[]) || [];
-  const ikaIds = new Set(rawNodes.filter((n) => n.level === 'IKA').map((n) => n.id));
-  const dashboardNodes = rawNodes.filter(
-    (n) => n.level === 'IKA' || (n.parent_id !== null && ikaIds.has(n.parent_id))
-  );
-  const dashboardNodeIds = dashboardNodes.map((n) => n.id);
-
-  // 2. Fetch data laporan & hasil_hitung real-time untuk periode aktif
+  // 2. Fetch data laporan, laporan_isi mentah (untuk agregasi pooled nasional §20.4), & hasil_hitung
   let laporanPeriode: DashboardLaporanRef[] = [];
+  let laporanIsiPeriode: DashboardLaporanIsiRow[] = [];
   let hasilHitungPeriode: DashboardHasilRow[] = [];
 
   if (activePeriode) {
@@ -88,13 +86,27 @@ export default async function DashboardPage() {
     laporanPeriode = (lapData as DashboardLaporanRef[]) || [];
 
     const laporanIds = laporanPeriode.map((l) => l.id);
-    if (laporanIds.length > 0 && dashboardNodeIds.length > 0) {
-      const { data: hasilData } = await adminClient
-        .from('hasil_hitung')
-        .select('laporan_id, node_id, realisasi, skor_normalisasi, skor_terbobot')
-        .in('laporan_id', laporanIds)
-        .in('node_id', dashboardNodeIds);
+    if (laporanIds.length > 0) {
+      const ikaIds = new Set(allNodes.filter((n) => n.level === 'IKA').map((n) => n.id));
+      const summaryNodeIds = allNodes
+        .filter((n) => n.level === 'IKA' || (n.parent_id !== null && ikaIds.has(n.parent_id)))
+        .map((n) => n.id);
 
+      const [{ data: isiData }, { data: hasilData }] = await Promise.all([
+        adminClient
+          .from('laporan_isi')
+          .select('laporan_id, node_id, nilai_angka, predikat_id')
+          .in('laporan_id', laporanIds),
+        summaryNodeIds.length > 0
+          ? adminClient
+              .from('hasil_hitung')
+              .select('laporan_id, node_id, realisasi, skor_normalisasi, skor_terbobot')
+              .in('laporan_id', laporanIds)
+              .in('node_id', summaryNodeIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      laporanIsiPeriode = (isiData as DashboardLaporanIsiRow[]) || [];
       hasilHitungPeriode = (hasilData as DashboardHasilRow[]) || [];
     }
   }
@@ -104,8 +116,10 @@ export default async function DashboardPage() {
       uptList={uptList}
       periodeList={periodeList}
       currentProfile={currentProfile}
-      dashboardNodes={dashboardNodes}
+      allNodes={allNodes}
+      predikatMap={predikatMap}
       laporanPeriode={laporanPeriode}
+      laporanIsiPeriode={laporanIsiPeriode}
       hasilHitungPeriode={hasilHitungPeriode}
       activePeriodeKey={activePeriodeKey}
     />

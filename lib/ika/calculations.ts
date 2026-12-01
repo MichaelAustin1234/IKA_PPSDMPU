@@ -405,6 +405,7 @@ export interface NodeMetadata {
   level: 'SKA' | 'IKA' | 'KOMPONEN' | 'SUB' | 'LEAF';
   bobot: number;
   tipe_input: 'ANGKA' | 'PREDIKAT' | 'TURUNAN';
+  metode_agregasi?: 'SUM' | 'AVG';
   cap_100: boolean;
   min_nilai: number | null;
   max_nilai: number | null;
@@ -682,11 +683,23 @@ export interface DashboardKomponenItem {
   shortLabel: string;
   nama: string;
   bobot: number;
+  metodeAgregasi: 'SUM' | 'AVG';
   skor: number;
   skorTerbobot: number;
   jumlahUptMelapor: number;
   hasData: boolean;
   status: StatusCapaian;
+  kontribusiUpt?: UptKontribusiItem[];
+}
+
+export interface UptKontribusiItem {
+  uptId: string;
+  uptKode: string;
+  uptNama: string;
+  nilaiMentah: number | null;
+  skorUpt: number;
+  kontribusiPersen: number;
+  sumbanganPoin: number;
 }
 
 export interface DashboardIkaSummary {
@@ -700,6 +713,20 @@ export interface DashboardIkaSummary {
   hasData: boolean;
   status: StatusCapaian;
   komponen: DashboardKomponenItem[];
+  kontribusiUpt?: UptKontribusiItem[];
+}
+
+export interface DashboardLaporanIsiRow {
+  laporan_id: string;
+  node_id: string;
+  nilai_angka: number | null;
+  predikat_id: string | null;
+}
+
+export interface DashboardUptRef {
+  id: string;
+  kode: string;
+  nama: string;
 }
 
 /**
@@ -800,6 +827,7 @@ export function hitungRingkasanDashboard(
         shortLabel: buatLabelSingkatRadar(child.kode, child.nama),
         nama: child.nama,
         bobot: Math.round(effectiveWeight * 10000) / 10000,
+        metodeAgregasi: child.metode_agregasi || (child.tipe_input === 'PREDIKAT' ? 'AVG' : 'SUM'),
         skor: avgSkor,
         skorTerbobot,
         jumlahUptMelapor: rows.length,
@@ -990,6 +1018,370 @@ export function hitungLabelBobotNode(
 
   return 'Bobot 0%';
 }
+
+// ============================================================================
+// AGREGASI NASIONAL POOLED (SUM/AVG DI HEADING KOMPONEN) & KONTRIBUSI UPT (§20.4)
+// ============================================================================
+
+/**
+ * Menentukan apakah sebuah node menggunakan metode agregasi AVG atau SUM.
+ * Default mengikuti kolom metode_agregasi; jika belum diisi (sebelum migration 0015),
+ * otomatis mendeteksi node PREDIKAT, IKA.01.D, IKA.02.A/B, IKA.05, dan IKA.06 sebagai AVG.
+ */
+export function resolveMetodeAgregasi(node: Pick<NodeMetadata, 'kode' | 'level' | 'tipe_input' | 'metode_agregasi'>): 'SUM' | 'AVG' {
+  if (node.metode_agregasi === 'SUM' || node.metode_agregasi === 'AVG') {
+    return node.metode_agregasi;
+  }
+  if (
+    node.tipe_input === 'PREDIKAT' ||
+    ['D', 'D.1', 'D.2', 'D.3'].includes(node.kode) ||
+    (node.kode === 'B' && node.level === 'KOMPONEN') ||
+    node.kode.startsWith('IKA.02.A') ||
+    node.kode.startsWith('IKA.02.B') ||
+    node.kode.startsWith('IKA.05') ||
+    node.kode.startsWith('IKA.06')
+  ) {
+    return 'AVG';
+  }
+  return 'SUM';
+}
+
+/**
+ * Menghitung agregasi nasional secara pooled (gabungkan data mentah seluruh UPT
+ * terlebih dahulu berdasarkan metode_agregasi SUM/AVG, baru dinormalisasi dan
+ * dibobotkan di heading komponen), sekaligus menghitung % kontribusi tiap UPT
+ * terhadap setiap komponen dan IKA (§20.4).
+ *
+ * Jika filterUptId spesifik (bukan 'ALL') atau tidak ada data mentah laporan_isi,
+ * otomatis mendelegasikan ke hitungRingkasanDashboard per UPT.
+ */
+export function hitungAgregasiNasional(
+  allNodes: NodeMetadata[],
+  uptList: DashboardUptRef[],
+  laporanList: DashboardLaporanRef[],
+  laporanIsiList: DashboardLaporanIsiRow[],
+  hasilList: DashboardHasilRow[],
+  predikatMap: Record<string, number>,
+  options: {
+    filterUptId?: string;
+    onlyApproved?: boolean;
+  } = {}
+): {
+  summary: DashboardIkaSummary[];
+  totalLaporanTercakup: number;
+  totalApproved: number;
+  totalSubmitted: number;
+  isPooledNational: boolean;
+} {
+  const { filterUptId = 'ALL', onlyApproved = false } = options;
+
+  // Untuk filter 1 UPT spesifik, gunakan snapshot per-UPT langsung
+  if (filterUptId !== 'ALL') {
+    const perUpt = hitungRingkasanDashboard(allNodes, laporanList, hasilList, {
+      filterUptId,
+      onlyApproved,
+    });
+    return { ...perUpt, isPooledNational: false };
+  }
+
+  // Filter laporan yang masuk cakupan agregasi nasional
+  const scopedLaporan = laporanList.filter((lap) =>
+    onlyApproved ? lap.status === 'APPROVED' : lap.status === 'APPROVED' || lap.status === 'SUBMITTED'
+  );
+  const totalApproved = laporanList.filter((l) => l.status === 'APPROVED').length;
+  const totalSubmitted = laporanList.filter((l) => l.status === 'SUBMITTED').length;
+
+  const allowedLaporanIds = new Set(scopedLaporan.map((l) => l.id));
+  const scopedIsi = laporanIsiList.filter((row) => allowedLaporanIds.has(row.laporan_id));
+
+  // Jika tidak ada data mentah laporan_isi, fallback ke hasil_hitung
+  if (scopedIsi.length === 0) {
+    const fallback = hitungRingkasanDashboard(allNodes, laporanList, hasilList, {
+      filterUptId: 'ALL',
+      onlyApproved,
+    });
+    return { ...fallback, isPooledNational: false };
+  }
+
+  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const uptMap = new Map(uptList.map((u) => [u.id, u]));
+  const lapToUpt = new Map(scopedLaporan.map((l) => [l.id, l.upt_id]));
+
+  // Petakan anak-anak tiap parent untuk penelusuran subtree per komponen
+  const childrenMap = new Map<string, NodeMetadata[]>();
+  allNodes.forEach((n) => {
+    if (n.parent_id) {
+      const arr = childrenMap.get(n.parent_id) || [];
+      arr.push(n);
+      childrenMap.set(n.parent_id, arr);
+    }
+  });
+
+  function getDescendantIds(rootId: string): Set<string> {
+    const ids = new Set<string>([rootId]);
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      const kids = childrenMap.get(cur) || [];
+      kids.forEach((k) => {
+        ids.add(k.id);
+        stack.push(k.id);
+      });
+    }
+    return ids;
+  }
+
+  // 1. Gabungkan data mentah seluruh UPT per node_id menggunakan SUM atau AVG
+  const rawByNode = new Map<string, { uptId: string; val: number }[]>();
+  scopedIsi.forEach((row) => {
+    const node = nodeMap.get(row.node_id);
+    if (!node) return;
+
+    let numericVal: number | null = null;
+    if (node.tipe_input === 'PREDIKAT' && row.predikat_id) {
+      numericVal = predikatMap[row.predikat_id] ?? null;
+    } else if (row.nilai_angka !== null && row.nilai_angka !== undefined) {
+      numericVal = Number(row.nilai_angka);
+    }
+
+    if (numericVal === null) return;
+    const uptId = lapToUpt.get(row.laporan_id);
+    if (!uptId) return;
+
+    const list = rawByNode.get(row.node_id) || [];
+    list.push({ uptId, val: numericVal });
+    rawByNode.set(row.node_id, list);
+  });
+
+  // Buat inputMap gabungan nasional untuk hitungSnapshotLaporan
+  // Untuk PREDIKAT yang sudah dikonversi ke skor numerik rata-rata, simpan ke nilai_angka
+  // dan buat salinan node dengan tipe_input = 'ANGKA' agar hitungSnapshotLaporan membacanya langsung.
+  const pooledNodes: NodeMetadata[] = allNodes.map((n) =>
+    n.tipe_input === 'PREDIKAT' ? { ...n, tipe_input: 'ANGKA' as const, max_nilai: n.max_nilai ?? 4, min_nilai: n.min_nilai ?? 0 } : n
+  );
+
+  const pooledInputMap: Record<string, InputItemData> = {};
+  rawByNode.forEach((entries, nodeId) => {
+    const node = nodeMap.get(nodeId);
+    if (!node || entries.length === 0) return;
+
+    const metode = resolveMetodeAgregasi(node);
+    const aggregatedVal =
+      metode === 'AVG'
+        ? Math.round((entries.reduce((acc, e) => acc + e.val, 0) / entries.length) * 10000) / 10000
+        : Math.round(entries.reduce((acc, e) => acc + e.val, 0) * 10000) / 10000;
+
+    pooledInputMap[nodeId] = {
+      nilai_angka: aggregatedVal,
+      predikat_id: null,
+    };
+  });
+
+  // 2. Jalankan mesin kalkulasi pohon pada data gabungan nasional (SUM/AVG dulu, baru bobot di heading komponen!)
+  const pooledSnaps = hitungSnapshotLaporan(pooledNodes, pooledInputMap, predikatMap);
+  const pooledSnapMap = new Map(pooledSnaps.map((s) => [s.node_id, s]));
+
+  // Indeks hasil_hitung lokal per (uptId, nodeId) untuk membaca skor lokal tiap UPT
+  const localSkorMap = new Map<string, number>();
+  hasilList.forEach((h) => {
+    if (!allowedLaporanIds.has(h.laporan_id)) return;
+    const uptId = lapToUpt.get(h.laporan_id);
+    if (!uptId || h.skor_normalisasi === null) return;
+    localSkorMap.set(`${uptId}:${h.node_id}`, Number(h.skor_normalisasi));
+  });
+
+  // 3. Susun DashboardIkaSummary + Kontribusi per UPT untuk tiap IKA & Heading Komponen
+  const ikaNodes = allNodes
+    .filter((n) => n.level === 'IKA')
+    .sort((a, b) => a.kode.localeCompare(b.kode));
+
+  const summary: DashboardIkaSummary[] = ikaNodes.map((ika) => {
+    const childNodes = (childrenMap.get(ika.id) || []).sort(
+      (a, b) => (a.urutan ?? 0) - (b.urutan ?? 0) || a.kode.localeCompare(b.kode)
+    );
+    const totalChildWeight = childNodes.reduce((acc, c) => acc + (Number(c.bobot) || 0), 0);
+
+    const ikaReportingUpts = new Set<string>();
+    const ikaUptPointAccumulator = new Map<string, { poin: number; rawSum: number; skorList: number[] }>();
+
+    const komponen: DashboardKomponenItem[] = childNodes.map((child) => {
+      const descendants = getDescendantIds(child.id);
+      const metodeKomp = resolveMetodeAgregasi(child);
+
+      // Kumpulkan UPT yang menginput data di subtree komponen ini
+      const uptRawTotals = new Map<string, number>();
+      descendants.forEach((descId) => {
+        const entries = rawByNode.get(descId) || [];
+        entries.forEach(({ uptId, val }) => {
+          ikaReportingUpts.add(uptId);
+          uptRawTotals.set(uptId, (uptRawTotals.get(uptId) || 0) + val);
+        });
+      });
+
+      const pooledSnap = pooledSnapMap.get(child.id);
+      const hasData =
+        uptRawTotals.size > 0 &&
+        pooledSnap !== undefined &&
+        pooledSnap.skor_normalisasi !== null;
+
+      const skor = hasData ? Number(pooledSnap!.skor_normalisasi) : 0;
+      const bobot = Number(child.bobot) || 0;
+      const effectiveWeight =
+        totalChildWeight > 0 ? bobot : childNodes.length > 0 ? 1 / childNodes.length : 0;
+      const skorTerbobot = hasData ? Math.round(skor * effectiveWeight * 100) / 100 : 0;
+
+      // Hitung kontribusi per UPT pada heading komponen ini
+      const reportingUptIds = Array.from(uptRawTotals.keys());
+      let kontribusiUpt: UptKontribusiItem[] = [];
+
+      if (reportingUptIds.length > 0) {
+        // Basis proporsi: untuk SUM pakai total nilai mentah; untuk AVG pakai skor lokal UPT (atau nilai mentah)
+        const rawWeights = reportingUptIds.map((uptId) => {
+          const localSkor = localSkorMap.get(`${uptId}:${child.id}`);
+          const rawTotal = uptRawTotals.get(uptId) || 0;
+          const basis =
+            metodeKomp === 'SUM'
+              ? Math.max(0, rawTotal)
+              : Math.max(0, localSkor !== undefined ? localSkor : rawTotal);
+          return {
+            uptId,
+            rawTotal: Math.round(rawTotal * 100) / 100,
+            localSkor: localSkor !== undefined ? localSkor : Math.round(rawTotal * 100) / 100,
+            basis,
+          };
+        });
+
+        const totalBasis = rawWeights.reduce((acc, w) => acc + w.basis, 0);
+
+        kontribusiUpt = rawWeights
+          .map((w) => {
+            const uptInfo = uptMap.get(w.uptId);
+            const share =
+              totalBasis > 0 ? w.basis / totalBasis : 1 / rawWeights.length;
+            const kontribusiPersen = Math.round(share * 1000) / 10;
+            const sumbanganPoin = Math.round(skorTerbobot * share * 100) / 100;
+
+            // Akumulasikan kontribusi UPT ke level IKA induk
+            const prevAcc = ikaUptPointAccumulator.get(w.uptId) || {
+              poin: 0,
+              rawSum: 0,
+              skorList: [],
+            };
+            prevAcc.poin += sumbanganPoin;
+            prevAcc.rawSum += w.rawTotal;
+            prevAcc.skorList.push(w.localSkor);
+            ikaUptPointAccumulator.set(w.uptId, prevAcc);
+
+            return {
+              uptId: w.uptId,
+              uptKode: uptInfo?.kode || w.uptId.slice(0, 6),
+              uptNama: uptInfo?.nama || 'UPT',
+              nilaiMentah: w.rawTotal,
+              skorUpt: w.localSkor,
+              kontribusiPersen,
+              sumbanganPoin,
+            };
+          })
+          .sort((a, b) => b.kontribusiPersen - a.kontribusiPersen);
+      }
+
+      return {
+        nodeId: child.id,
+        kode: child.kode,
+        shortLabel: buatLabelSingkatRadar(child.kode, child.nama),
+        nama: child.nama,
+        bobot: Math.round(effectiveWeight * 10000) / 10000,
+        metodeAgregasi: metodeKomp,
+        skor,
+        skorTerbobot,
+        jumlahUptMelapor: reportingUptIds.length,
+        hasData,
+        status: tentukanStatusCapaian(skor),
+        kontribusiUpt,
+      };
+    });
+
+    // Hitung skor total IKA dari komponen yang memiliki data
+    const activeKomponen = komponen.filter((k) => k.hasData);
+    const ikaHasData = activeKomponen.length > 0;
+    let ikaSkor = 0;
+
+    if (ikaHasData) {
+      if (totalChildWeight > 0) {
+        ikaSkor =
+          Math.round(activeKomponen.reduce((acc, k) => acc + k.skorTerbobot, 0) * 100) / 100;
+      } else {
+        ikaSkor =
+          Math.round(
+            (activeKomponen.reduce((acc, k) => acc + k.skor, 0) / activeKomponen.length) * 100
+          ) / 100;
+      }
+    }
+
+    if (ika.cap_100 && ikaSkor > 100) {
+      ikaSkor = 100;
+    }
+
+    // Ringkas kontribusi per UPT di level IKA
+    const totalIkaPoin = Array.from(ikaUptPointAccumulator.values()).reduce(
+      (acc, v) => acc + v.poin,
+      0
+    );
+    const ikaKontribusiUpt: UptKontribusiItem[] = Array.from(
+      ikaUptPointAccumulator.entries()
+    )
+      .map(([uptId, acc]) => {
+        const uptInfo = uptMap.get(uptId);
+        const share =
+          totalIkaPoin > 0
+            ? acc.poin / totalIkaPoin
+            : ikaUptPointAccumulator.size > 0
+            ? 1 / ikaUptPointAccumulator.size
+            : 0;
+        const avgSkorUpt =
+          acc.skorList.length > 0
+            ? Math.round(
+                (acc.skorList.reduce((s, v) => s + v, 0) / acc.skorList.length) * 100
+              ) / 100
+            : 0;
+
+        return {
+          uptId,
+          uptKode: uptInfo?.kode || uptId.slice(0, 6),
+          uptNama: uptInfo?.nama || 'UPT',
+          nilaiMentah: Math.round(acc.rawSum * 100) / 100,
+          skorUpt: avgSkorUpt,
+          kontribusiPersen: Math.round(share * 1000) / 10,
+          sumbanganPoin: Math.round(acc.poin * 100) / 100,
+        };
+      })
+      .sort((a, b) => b.kontribusiPersen - a.kontribusiPersen);
+
+    const ikaBobot = Number(ika.bobot) || 1;
+    return {
+      nodeId: ika.id,
+      kode: ika.kode,
+      nama: ika.nama,
+      bobot: ikaBobot,
+      skor: ikaSkor,
+      skorTerbobot: ikaHasData ? Math.round(ikaSkor * ikaBobot * 100) / 100 : 0,
+      jumlahUptMelapor: ikaReportingUpts.size,
+      hasData: ikaHasData,
+      status: tentukanStatusCapaian(ikaSkor),
+      komponen,
+      kontribusiUpt: ikaKontribusiUpt,
+    };
+  });
+
+  return {
+    summary,
+    totalLaporanTercakup: scopedLaporan.length,
+    totalApproved,
+    totalSubmitted,
+    isPooledNational: true,
+  };
+}
+
 
 
 

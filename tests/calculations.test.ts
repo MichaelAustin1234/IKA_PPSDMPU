@@ -24,6 +24,7 @@ import {
   cekDibawahTarget,
   evaluasiMasaBerlaku,
   hitungLabelBobotNode,
+  hitungAgregasiNasional,
 } from '../lib/ika/calculations';
 
 describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
@@ -370,6 +371,63 @@ describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
     expect(hitungLabelBobotNode('leafC1', map)).toBe('Bobot 80%');
     expect(hitungLabelBobotNode('leafLulus', map)).toBe('IKA.01.A (Bobot 20%)');
     expect(hitungLabelBobotNode('leafAsn', map)).toBe('Rata-rata IKA.05');
+  });
+
+  // Test 24: Agregasi Nasional Pooled SUM-dulu-baru-bobot vs AVG (§20.4)
+  it('24. Menjumlahkan data mentah seluruh UPT dulu di heading komponen sebelum dinormalisasi & dibobotkan', () => {
+    const nodes = [
+      { id: 'ika1', parent_id: null, kode: 'IKA.01', nama: 'IKA 01', level: 'IKA' as const, bobot: 1, tipe_input: 'TURUNAN' as const, metode_agregasi: 'SUM' as const, cap_100: true, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 1 },
+      { id: 'kompA', parent_id: 'ika1', kode: 'A', nama: 'Tingkat Kelulusan', level: 'KOMPONEN' as const, bobot: 0.5, tipe_input: 'TURUNAN' as const, metode_agregasi: 'SUM' as const, cap_100: true, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 1 },
+      { id: 'a1', parent_id: 'kompA', kode: 'A.1', nama: 'Tepat Waktu', level: 'SUB' as const, bobot: 1, tipe_input: 'TURUNAN' as const, metode_agregasi: 'SUM' as const, cap_100: true, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 1 },
+      { id: 'lulus', parent_id: 'kompA', kode: 'A_LULUS', nama: 'Jumlah Lulusan', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, metode_agregasi: 'SUM' as const, cap_100: true, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null, urutan: 1 },
+      { id: 'tepat', parent_id: 'a1', kode: 'A_TEPAT', nama: 'Tepat Waktu', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, metode_agregasi: 'SUM' as const, cap_100: true, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null, urutan: 2 },
+      { id: 'kompD', parent_id: 'ika1', kode: 'D', nama: 'Kepuasan', level: 'KOMPONEN' as const, bobot: 0.5, tipe_input: 'TURUNAN' as const, metode_agregasi: 'AVG' as const, cap_100: true, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null, urutan: 2 },
+      { id: 'd1', parent_id: 'kompD', kode: 'D.1', nama: 'Kompetensi', level: 'LEAF' as const, bobot: 1, tipe_input: 'ANGKA' as const, metode_agregasi: 'AVG' as const, cap_100: true, min_nilai: 0, max_nilai: 4, max_ref_node_id: null, max_persen: null, urutan: 1 },
+    ];
+
+    const upts = [
+      { id: 'upt1', kode: 'PPIC', nama: 'PPI Curug' },
+      { id: 'upt2', kode: 'SBY', nama: 'Poltekbang Surabaya' },
+    ];
+
+    const laporans = [
+      { id: 'lap1', upt_id: 'upt1', status: 'APPROVED' as const },
+      { id: 'lap2', upt_id: 'upt2', status: 'APPROVED' as const },
+    ];
+
+    // PPIC: 300 lulusan, 270 tepat waktu (90%), kepuasan 4.0 (100%)
+    // SBY : 100 lulusan, 50 tepat waktu (50%), kepuasan 3.2 (80%)
+    // Jika rata-rata per-UPT -> Komponen A = (90+50)/2 = 70%.
+    // Tetapi dengan POOLED SUM-dulu-baru-bobot (§20.4):
+    // Total lulusan = 300 + 100 = 400; Total tepat waktu = 270 + 50 = 320 -> 320/400 = 80%!
+    // Komponen D (AVG): (4.0 + 3.2)/2 = 3.6 -> 3.6/4 * 100 = 90%!
+    // Total IKA.01 Nasional = 80*0.5 + 90*0.5 = 85%!
+    const isi = [
+      { laporan_id: 'lap1', node_id: 'lulus', nilai_angka: 300, predikat_id: null },
+      { laporan_id: 'lap1', node_id: 'tepat', nilai_angka: 270, predikat_id: null },
+      { laporan_id: 'lap1', node_id: 'd1', nilai_angka: 4.0, predikat_id: null },
+      { laporan_id: 'lap2', node_id: 'lulus', nilai_angka: 100, predikat_id: null },
+      { laporan_id: 'lap2', node_id: 'tepat', nilai_angka: 50, predikat_id: null },
+      { laporan_id: 'lap2', node_id: 'd1', nilai_angka: 3.2, predikat_id: null },
+    ];
+
+    const res = hitungAgregasiNasional(nodes, upts, laporans, isi, [], {}, { filterUptId: 'ALL' });
+    expect(res.isPooledNational).toBe(true);
+
+    const ika1 = res.summary.find((s) => s.kode === 'IKA.01')!;
+    const kompA = ika1.komponen.find((k) => k.kode === 'A')!;
+    const kompD = ika1.komponen.find((k) => k.kode === 'D')!;
+
+    expect(kompA.skor).toBe(80);
+    expect(kompD.skor).toBe(90);
+    expect(ika1.skor).toBe(85);
+
+    // Verifikasi kontribusi per UPT di Komponen A & IKA.01 total = 100% dan PPIC lebih besar dari SBY
+    expect(kompA.kontribusiUpt?.length).toBe(2);
+    const totalKontribA = (kompA.kontribusiUpt || []).reduce((acc, c) => acc + c.kontribusiPersen, 0);
+    expect(Math.round(totalKontribA)).toBe(100);
+    expect(kompA.kontribusiUpt?.[0].uptKode).toBe('PPIC');
+    expect((kompA.kontribusiUpt?.[0].kontribusiPersen || 0) > (kompA.kontribusiUpt?.[1].kontribusiPersen || 0)).toBe(true);
   });
 });
 
