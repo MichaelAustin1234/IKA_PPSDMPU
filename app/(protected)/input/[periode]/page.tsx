@@ -1,5 +1,5 @@
 import { createClient, createAdminClient } from '@/lib/supabase/server';
-import { InputFormView } from '@/components/ika/InputFormView';
+import { InputFormView, type InputFormValueMap } from '@/components/ika/InputFormView';
 import type { IndikatorNode, PredikatKonversi, Laporan, Upt, Periode } from '@/lib/types';
 import { redirect } from 'next/navigation';
 
@@ -58,7 +58,6 @@ export default async function InputPeriodePage({
     ? ['IKA.03', 'IKA.05', 'IKA.06']
     : ['IKA.01', 'IKA.02', 'IKA.04'];
 
-  // 2. Ambil data periode (menggunakan admin client agar tidak terhalang RLS default)
   // 2. Ambil daftar periode & periode aktif
   const { data: allPeriodes } = await adminClient
     .from('periode')
@@ -81,25 +80,27 @@ export default async function InputPeriodePage({
     );
   }
 
-  // 3. Ambil whitelist node_upt untuk UPT ini (hanya node yang berlaku = true)
-  const { data: nodeUptData } = await adminClient
-    .from('node_upt')
-    .select('node_id')
-    .eq('upt_id', upt.id)
-    .eq('berlaku', true);
+  // 3. Ambil whitelist node_upt, pohon indikator, dan master predikat secara paralel
+  const [{ data: nodeUptData }, { data: allNodesData }, { data: predikatData }] =
+    await Promise.all([
+      adminClient
+        .from('node_upt')
+        .select('node_id')
+        .eq('upt_id', upt.id)
+        .eq('berlaku', true),
+      adminClient.from('indikator_node').select('*'),
+      adminClient
+        .from('predikat_konversi')
+        .select('*')
+        .order('skor', { ascending: false }),
+    ]);
 
   const allowedNodeIds = new Set((nodeUptData ?? []).map((nu) => nu.node_id));
-
-  // Ambil seluruh indikator_node untuk mapping hierarki IKA ke leaf nodes
-  const { data: allNodesData } = await adminClient
-    .from('indikator_node')
-    .select('*');
-
   const allNodes = (allNodesData as IndikatorNode[]) || [];
   const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const predikatList = (predikatData as PredikatKonversi[]) || [];
 
-  // Ambil leaf nodes yang diinput (ANGKA atau PREDIKAT)
-  // DAN terdaftar di whitelist node_upt untuk UPT yang bersangkutan
+  // Ambil leaf nodes yang diinput (ANGKA atau PREDIKAT) & berlaku untuk UPT ini
   const leafNodes = allNodes
     .filter(
       (n) =>
@@ -125,15 +126,7 @@ export default async function InputPeriodePage({
       return (a.urutan ?? 0) - (b.urutan ?? 0);
     });
 
-  // 4. Ambil konversi predikat
-  const { data: predikatData } = await adminClient
-    .from('predikat_konversi')
-    .select('*')
-    .order('skor', { ascending: false });
-
-  const predikatList = (predikatData as PredikatKonversi[]) || [];
-
-  // 5. Cek apakah laporan sudah ada
+  // 4. Cek laporan periode saat ini
   const { data: laporanData } = await supabase
     .from('laporan')
     .select('*')
@@ -143,8 +136,8 @@ export default async function InputPeriodePage({
 
   const laporan = laporanData as Laporan | null;
 
-  // 6. Ambil nilai yang sudah terisi (jika ada)
-  const initialValues: Record<string, { nilai_angka: number | null; predikat_id: string | null }> = {};
+  // 5. Ambil nilai periode ini (jika sudah pernah disimpan)
+  const initialValues: InputFormValueMap = {};
   if (laporan) {
     const { data: isiData } = await supabase
       .from('laporan_isi')
@@ -155,8 +148,57 @@ export default async function InputPeriodePage({
       initialValues[isi.node_id] = {
         nilai_angka: isi.nilai_angka,
         predikat_id: isi.predikat_id,
+        keterangan: isi.keterangan ?? null,
+        berlaku_sampai: isi.berlaku_sampai ?? null,
       };
     });
+  }
+
+  // 6. Cari laporan triwulan sebelumnya (Carry-Forward & Sandingan §20.2)
+  // Cari seluruh periode yang lebih awal dari periode aktif, urut terbaru dulu
+  const earlierPeriodes = periodeList
+    .filter(
+      (p) =>
+        p.tahun < periode.tahun ||
+        (p.tahun === periode.tahun && p.triwulan < periode.triwulan)
+    )
+    .sort((a, b) => b.tahun - a.tahun || b.triwulan - a.triwulan);
+
+  let previousPeriodeLabel: string | null = null;
+  const previousValues: InputFormValueMap = {};
+
+  if (earlierPeriodes.length > 0) {
+    const earlierIds = earlierPeriodes.map((p) => p.id);
+    const { data: prevLaporans } = await supabase
+      .from('laporan')
+      .select('id, periode_id')
+      .eq('upt_id', upt.id)
+      .in('periode_id', earlierIds);
+
+    if (prevLaporans && prevLaporans.length > 0) {
+      // Pilih periode sebelumnya yang paling dekat dan memiliki laporan
+      const prevLapByPeriode = new Map(prevLaporans.map((l) => [l.periode_id, l.id]));
+      const matchedPrevPeriode = earlierPeriodes.find((p) => prevLapByPeriode.has(p.id));
+
+      if (matchedPrevPeriode) {
+        previousPeriodeLabel = `${matchedPrevPeriode.tahun} TW ${matchedPrevPeriode.triwulan}`;
+        const prevLapId = prevLapByPeriode.get(matchedPrevPeriode.id)!;
+
+        const { data: prevIsiData } = await supabase
+          .from('laporan_isi')
+          .select('*')
+          .eq('laporan_id', prevLapId);
+
+        prevIsiData?.forEach((isi) => {
+          previousValues[isi.node_id] = {
+            nilai_angka: isi.nilai_angka,
+            predikat_id: isi.predikat_id,
+            keterangan: isi.keterangan ?? null,
+            berlaku_sampai: isi.berlaku_sampai ?? null,
+          };
+        });
+      }
+    }
   }
 
   return (
@@ -167,6 +209,8 @@ export default async function InputPeriodePage({
       leafNodes={leafNodes}
       predikatList={predikatList}
       initialValues={initialValues}
+      previousValues={previousValues}
+      previousPeriodeLabel={previousPeriodeLabel}
       allowedIkas={allowedIkas}
     />
   );

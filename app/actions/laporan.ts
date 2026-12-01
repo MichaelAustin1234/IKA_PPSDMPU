@@ -5,11 +5,18 @@ import { hitungSnapshotLaporan, NodeMetadata } from '@/lib/ika/calculations';
 import { revalidatePath } from 'next/cache';
 import { recordAuditLog } from '@/lib/audit';
 
+export interface InputValueItem {
+  nilai_angka: number | null;
+  predikat_id: string | null;
+  keterangan?: string | null;
+  berlaku_sampai?: string | null;
+}
+
 export interface SubmitLaporanPayload {
   laporanId?: string;
   uptId: string;
   periodeId: string;
-  values: Record<string, { nilai_angka: number | null; predikat_id: string | null }>;
+  values: Record<string, InputValueItem>;
 }
 
 export async function submitLaporanAction(payload: SubmitLaporanPayload) {
@@ -79,7 +86,7 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
       if (errUpdate) throw errUpdate;
     }
 
-    // 3. Simpan isi leaf node ke laporan_isi
+    // 3. Simpan isi leaf node ke laporan_isi (termasuk keterangan analisis & masa berlaku akreditasi)
     const rowsToUpsert = Object.entries(payload.values)
       .filter(([, v]) => v.nilai_angka !== null || (v.predikat_id !== null && v.predikat_id !== ''))
       .map(([nodeId, v]) => ({
@@ -87,6 +94,8 @@ export async function submitLaporanAction(payload: SubmitLaporanPayload) {
         node_id: nodeId,
         nilai_angka: v.nilai_angka,
         predikat_id: v.predikat_id,
+        keterangan: v.keterangan?.trim() || null,
+        berlaku_sampai: v.berlaku_sampai || null,
         sumber: 'MANUAL',
       }));
 

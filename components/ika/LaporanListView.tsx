@@ -29,10 +29,13 @@ interface LaporanListViewProps {
 interface LaporanIsiDetail {
   id: string;
   nilai_angka: number | null;
+  keterangan?: string | null;
+  berlaku_sampai?: string | null;
   sumber: string;
   node?: {
     kode: string;
     nama: string;
+    bobot?: number;
     tipe_input: string;
   };
   predikat?: {
@@ -322,16 +325,35 @@ export function LaporanListView({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {reviewItems.map((item) => (
                         <tr key={item.id}>
-                          <td className="py-2.5 px-3 font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                          <td className="py-2.5 px-3 font-mono font-bold text-indigo-600 dark:text-indigo-400 align-top">
                             {item.node?.kode}
+                            {item.node?.bobot && Number(item.node.bobot) > 0 ? (
+                              <span className="block text-[10px] font-normal text-slate-500 mt-0.5">
+                                Bobot {Math.round(Number(item.node.bobot) * 100)}%
+                              </span>
+                            ) : null}
                           </td>
-                          <td className="py-2.5 px-3">{item.node?.nama}</td>
-                          <td className="py-2.5 px-3 text-right font-mono font-semibold">
-                            {item.predikat
-                              ? `${item.predikat.predikat} (Skor: ${item.predikat.skor})`
-                              : item.nilai_angka !== null
-                              ? item.nilai_angka
-                              : '-'}
+                          <td className="py-2.5 px-3 align-top">
+                            <p className="text-slate-900 dark:text-slate-100">{item.node?.nama}</p>
+                            {item.keterangan && (
+                              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 rounded-md border border-amber-200/60 dark:border-amber-800/50">
+                                <strong>Analisis:</strong> {item.keterangan}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold align-top">
+                            <div>
+                              {item.predikat
+                                ? `${item.predikat.predikat} (Skor: ${item.predikat.skor})`
+                                : item.nilai_angka !== null
+                                ? item.nilai_angka
+                                : '-'}
+                            </div>
+                            {item.berlaku_sampai && (
+                              <div className="text-[10px] font-normal text-slate-500 mt-0.5">
+                                s.d. {item.berlaku_sampai}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       ))}

@@ -77,6 +77,7 @@ export interface LaporanIsi {
   predikat_id: string | null;
   sumber: 'MANUAL' | 'API';
   keterangan: string | null;
+  berlaku_sampai?: string | null;
   updated_at?: string;
 }
 

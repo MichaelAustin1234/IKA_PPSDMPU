@@ -874,6 +874,87 @@ export function hitungRingkasanDashboard(
   };
 }
 
+// ============================================================================
+// HELPER UX INPUT PELAPORAN: CEK TARGET & MASA BERLAKU AKREDITASI (§20.2)
+// ============================================================================
+
+export interface HasilCekTarget {
+  dibawahTarget: boolean;
+  targetNilai: number | null;
+  selisih: number | null;
+}
+
+/**
+ * Mengecek apakah nilai realisasi numerik pada suatu leaf node berada di bawah target.
+ * Digunakan untuk menyorot kolom Analisis / Keterangan Penyebab di form input (§20.2).
+ * Mendukung batas max statis (max_nilai) maupun dinamis (max_ref_node_id * max_persen).
+ */
+export function cekDibawahTarget(
+  node: Pick<NodeMetadata, 'tipe_input' | 'max_nilai' | 'max_ref_node_id' | 'max_persen'>,
+  nilaiAngka: number | null | undefined,
+  nilaiPerNode?: Record<string, { nilai_angka: number | null }>
+): HasilCekTarget {
+  if (node.tipe_input !== 'ANGKA' || nilaiAngka === null || nilaiAngka === undefined) {
+    return { dibawahTarget: false, targetNilai: null, selisih: null };
+  }
+
+  let targetNilai: number | null = null;
+
+  if (node.max_ref_node_id && node.max_persen && nilaiPerNode) {
+    const refVal = nilaiPerNode[node.max_ref_node_id]?.nilai_angka;
+    if (refVal !== null && refVal !== undefined && refVal > 0) {
+      targetNilai = hitungBatasMaxDinamis(refVal, Number(node.max_persen));
+    }
+  } else if (node.max_nilai !== null && node.max_nilai !== undefined && Number(node.max_nilai) > 0) {
+    targetNilai = Number(node.max_nilai);
+  }
+
+  if (targetNilai === null || targetNilai <= 0) {
+    return { dibawahTarget: false, targetNilai: null, selisih: null };
+  }
+
+  const selisih = Math.round((nilaiAngka - targetNilai) * 100) / 100;
+  return {
+    dibawahTarget: nilaiAngka < targetNilai,
+    targetNilai,
+    selisih,
+  };
+}
+
+export type StatusMasaBerlaku = 'AKTIF' | 'SEGERA_BERAKHIR' | 'KADALUARSA';
+
+/**
+ * Mengevaluasi status masa berlaku akreditasi/sertifikasi berdasarkan tanggal berlaku_sampai.
+ * - KADALUARSA: hari tersisa < 0
+ * - SEGERA_BERAKHIR: hari tersisa <= 180 hari (6 bulan)
+ * - AKTIF: hari tersisa > 180 hari
+ */
+export function evaluasiMasaBerlaku(
+  berlakuSampai: string | null | undefined,
+  referensiTanggal: Date = new Date()
+): { status: StatusMasaBerlaku; sisaHari: number } | null {
+  if (!berlakuSampai) return null;
+  const expiry = new Date(`${berlakuSampai}T23:59:59`);
+  if (isNaN(expiry.getTime())) return null;
+
+  const refStart = new Date(
+    referensiTanggal.getFullYear(),
+    referensiTanggal.getMonth(),
+    referensiTanggal.getDate()
+  );
+  const diffMs = expiry.getTime() - refStart.getTime();
+  const sisaHari = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+  if (sisaHari < 0) {
+    return { status: 'KADALUARSA', sisaHari };
+  }
+  if (sisaHari <= 180) {
+    return { status: 'SEGERA_BERAKHIR', sisaHari };
+  }
+  return { status: 'AKTIF', sisaHari };
+}
+
+
 
 
 

@@ -21,6 +21,8 @@ import {
   hitungSnapshotLaporan,
   tentukanStatusCapaian,
   hitungRingkasanDashboard,
+  cekDibawahTarget,
+  evaluasiMasaBerlaku,
 } from '../lib/ika/calculations';
 
 describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
@@ -313,6 +315,44 @@ describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
     expect(aggApproved.totalLaporanTercakup).toBe(1);
     expect(aggApproved.summary.find((s) => s.kode === 'IKA.04')?.skor).toBe(62.5);
     expect(aggApproved.summary.find((s) => s.kode === 'IKA.05')?.skor).toBe(90);
+  });
+
+  // Test 21: Deteksi Realisasi di Bawah Target (Statis & Dinamis §20.2)
+  it('21. Mendeteksi realisasi di bawah target statis maupun batas max dinamis', () => {
+    // Target statis max_nilai = 100
+    const resStatis = cekDibawahTarget(
+      { tipe_input: 'ANGKA', max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      85
+    );
+    expect(resStatis.dibawahTarget).toBe(true);
+    expect(resStatis.targetNilai).toBe(100);
+    expect(resStatis.selisih).toBe(-15);
+
+    // Target tercapai
+    const resTercapai = cekDibawahTarget(
+      { tipe_input: 'ANGKA', max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      100
+    );
+    expect(resTercapai.dibawahTarget).toBe(false);
+
+    // Target dinamis: 75% dari 200 = 150, realisasi 120 -> dibawah target (-30)
+    const resDinamis = cekDibawahTarget(
+      { tipe_input: 'ANGKA', max_nilai: null, max_ref_node_id: 'ref-c6', max_persen: 0.75 },
+      120,
+      { 'ref-c6': { nilai_angka: 200 } }
+    );
+    expect(resDinamis.dibawahTarget).toBe(true);
+    expect(resDinamis.targetNilai).toBe(150);
+    expect(resDinamis.selisih).toBe(-30);
+  });
+
+  // Test 22: Evaluasi Masa Berlaku Akreditasi (§20.2)
+  it('22. Mengevaluasi status masa berlaku akreditasi (Aktif, Segera Berakhir, Kadaluarsa)', () => {
+    const refDate = new Date('2026-06-01');
+    expect(evaluasiMasaBerlaku('2026-05-01', refDate)?.status).toBe('KADALUARSA');
+    expect(evaluasiMasaBerlaku('2026-09-01', refDate)?.status).toBe('SEGERA_BERAKHIR');
+    expect(evaluasiMasaBerlaku('2028-06-01', refDate)?.status).toBe('AKTIF');
+    expect(evaluasiMasaBerlaku(null, refDate)).toBeNull();
   });
 });
 
