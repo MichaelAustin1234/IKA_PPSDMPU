@@ -452,9 +452,9 @@ export function hitungSnapshotLaporan(
     return null;
   }
 
-  // 1. Evaluasi seluruh LEAF nodes terlebih dahulu
+  // 1. Evaluasi seluruh LEAF nodes input langsung (kecuali TURUNAN seperti IKA.03.C.1-C.4) terlebih dahulu
   allNodes
-    .filter((n) => n.level === 'LEAF')
+    .filter((n) => n.level === 'LEAF' && n.tipe_input !== 'TURUNAN')
     .forEach((leaf) => {
       const rawVal = getRawLeafValue(leaf);
       let normalSkor: number | null = null;
@@ -494,7 +494,32 @@ export function hitungSnapshotLaporan(
       return { node_id: nodeId, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
     }
 
-    // Tangani kasus khusus formula terprogram
+    // =========================================================================
+    // KASUS KHUSUS FORMULA_RASIO & TURUNAN SESUAI EXCEL CAPKIN (kamus_data_leaf_node_ika.csv)
+    // =========================================================================
+
+    // Helper lokal untuk membangun SnapshotItem dari realisasi rasio
+    const makeRatioSnap = (
+      realisasiRaw: number,
+      defaultMin: number,
+      defaultMax: number,
+      defaultBobot: number
+    ): SnapshotItem => {
+      const minVal = node.min_nilai !== null && node.min_nilai !== undefined ? Number(node.min_nilai) : defaultMin;
+      const maxVal = node.max_nilai !== null && node.max_nilai !== undefined ? Number(node.max_nilai) : defaultMax;
+      const skorNormal = hitungNormalisasi(realisasiRaw, minVal, maxVal, node.cap_100);
+      const bobot = Number(node.bobot) || defaultBobot;
+      const res: SnapshotItem = {
+        node_id: node.id,
+        realisasi: Math.round(realisasiRaw * 100) / 100,
+        skor_normalisasi: skorNormal,
+        skor_terbobot: Math.round(skorNormal * bobot * 100) / 100,
+      };
+      resultMap.set(node.id, res);
+      return res;
+    };
+
+    // --- IKA.01 Komponen A: A.1 (Tepat Waktu) & A.2 (IPK >= 3.0) ---
     if (node.kode === 'A.1') {
       const lulusNode = nodeByKode.get('A_LULUS');
       const tepatNode = nodeByKode.get('A_TEPAT');
@@ -502,17 +527,7 @@ export function hitungSnapshotLaporan(
       const tepatVal = tepatNode ? getRawLeafValue(tepatNode) : null;
 
       if (lulusVal && lulusVal > 0 && tepatVal !== null) {
-        const realisasi = (tepatVal / lulusVal) * 100;
-        const skorNormal = hitungNormalisasi(realisasi, 0, 100, true);
-        const bobot = Number(node.bobot) || 0.6;
-        const res: SnapshotItem = {
-          node_id: node.id,
-          realisasi: Math.round(realisasi * 100) / 100,
-          skor_normalisasi: skorNormal,
-          skor_terbobot: Math.round(skorNormal * bobot * 100) / 100,
-        };
-        resultMap.set(node.id, res);
-        return res;
+        return makeRatioSnap((tepatVal / lulusVal) * 100, 0, 100, 0.6);
       }
     }
 
@@ -525,21 +540,58 @@ export function hitungSnapshotLaporan(
       const ipk30 = ipk30Node ? getRawLeafValue(ipk30Node) ?? 0 : 0;
 
       if (lulusVal && lulusVal > 0) {
-        const realisasi = ((ipk35 + ipk30) / lulusVal) * 100;
-        const skorNormal = hitungNormalisasi(realisasi, 80, 100, true);
-        const bobot = Number(node.bobot) || 0.4;
-        const res: SnapshotItem = {
-          node_id: node.id,
-          realisasi: Math.round(realisasi * 100) / 100,
-          skor_normalisasi: skorNormal,
-          skor_terbobot: Math.round(skorNormal * bobot * 100) / 100,
-        };
-        resultMap.set(node.id, res);
-        return res;
+        return makeRatioSnap(((ipk35 + ipk30) / lulusVal) * 100, 80, 100, 0.4);
       }
     }
 
-    // Kasus Komponen C IKA.01 (aturan cap jika C.1 >= 100)
+    // --- IKA.01 Komponen B: Sertifikasi Kompetensi (Manual override per §2.6, atau turunan B.1 & B.2) ---
+    if (node.kode === 'B.1.1') {
+      const lulusNode = nodeByKode.get('A_LULUS');
+      const nasNode = nodeByKode.get('B1_NASIONAL');
+      const lulusVal = lulusNode ? getRawLeafValue(lulusNode) : null;
+      const nasVal = nasNode ? getRawLeafValue(nasNode) : null;
+      if (lulusVal && lulusVal > 0 && nasVal !== null) {
+        return makeRatioSnap((nasVal / lulusVal) * 100, 0, 95, 0.8);
+      }
+    }
+
+    if (node.kode === 'B.1.2') {
+      const lulusNode = nodeByKode.get('A_LULUS');
+      const intNode = nodeByKode.get('B1_INTERNASIONAL');
+      const lulusVal = lulusNode ? getRawLeafValue(lulusNode) : null;
+      const intVal = intNode ? getRawLeafValue(intNode) : null;
+      if (lulusVal && lulusVal > 0 && intVal !== null) {
+        return makeRatioSnap((intVal / lulusVal) * 100, 0, 5, 0.2);
+      }
+    }
+
+    if (node.kode === 'B.2.1' || node.kode === 'B.2.2' || node.kode === 'B.2.3') {
+      const pesertaNode = nodeByKode.get('B2_PESERTA');
+      const pesertaVal = pesertaNode ? getRawLeafValue(pesertaNode) : null;
+      const leafKode =
+        node.kode === 'B.2.1'
+          ? 'B2_LULUS_NAS'
+          : node.kode === 'B.2.2'
+          ? 'B2_LULUS_INT'
+          : 'B2_LULUS_NON';
+      const numNode = nodeByKode.get(leafKode);
+      const numVal = numNode ? getRawLeafValue(numNode) : null;
+      const defMax = node.kode === 'B.2.1' ? 20 : node.kode === 'B.2.2' ? 10 : 70;
+      const defBobot = node.kode === 'B.2.1' ? 0.2 : node.kode === 'B.2.2' ? 0.1 : 0.7;
+      if (pesertaVal && pesertaVal > 0 && numVal !== null) {
+        return makeRatioSnap((numVal / pesertaVal) * 100, 0, defMax, defBobot);
+      }
+    }
+
+    if (node.kode === 'B' && node.level === 'KOMPONEN') {
+      // Sesuai AGENTS.md §2.6: jika nilai B diinput manual, gunakan nilai manual; jika tidak, agregasi dari B.1 & B.2
+      const manualVal = getRawLeafValue(node);
+      if (manualVal !== null) {
+        return makeRatioSnap(manualVal, 0, 100, 0.2);
+      }
+    }
+
+    // --- IKA.01 Komponen C (aturan cap jika C.1 >= 100) ---
     if (node.kode === 'C' && node.level === 'KOMPONEN') {
       const c1Node = nodeByKode.get('C.1');
       const c1Snap = c1Node ? evaluateNode(c1Node.id) : null;
@@ -575,6 +627,162 @@ export function hitungSnapshotLaporan(
         realisasi: normalSkor,
         skor_normalisasi: normalSkor,
         skor_terbobot: normalSkor !== null ? Math.round(normalSkor * bobot * 100) / 100 : null,
+      };
+      resultMap.set(node.id, res);
+      return res;
+    }
+
+    // --- IKA.02 Komponen A & B: Rata-rata antar kampus yang melapor (dinamis tidak rusak jika parsial/tambah UPT) ---
+    if (node.kode === 'IKA.02.A' || node.kode === 'IKA.02.B') {
+      const children = childrenMap.get(node.id) || [];
+      const childSnaps = children.map((c) => evaluateNode(c.id));
+      const validSnaps = childSnaps.filter((cs) => cs.skor_normalisasi !== null);
+      const avgNormal =
+        validSnaps.length > 0
+          ? Math.round(
+              (validSnaps.reduce((acc, cs) => acc + (cs.skor_normalisasi || 0), 0) /
+                validSnaps.length) *
+                100
+            ) / 100
+          : null;
+      const bobot = Number(node.bobot) || 0.3;
+      const res: SnapshotItem = {
+        node_id: node.id,
+        realisasi: avgNormal,
+        skor_normalisasi: avgNormal,
+        skor_terbobot: avgNormal !== null ? Math.round(avgNormal * bobot * 100) / 100 : null,
+      };
+      resultMap.set(node.id, res);
+      return res;
+    }
+
+    // --- IKA.02 Komponen C: Tingkat Sertifikasi Program Pelatihan (C.1 / C.2 * 100, target max 85%) ---
+    if (node.kode === 'IKA.02.C') {
+      const c1 = nodeByKode.get('IKA.02.C.1');
+      const c2 = nodeByKode.get('IKA.02.C.2');
+      const v1 = c1 ? getRawLeafValue(c1) : null;
+      const v2 = c2 ? getRawLeafValue(c2) : null;
+      if (v2 && v2 > 0 && v1 !== null) {
+        return makeRatioSnap((v1 / v2) * 100, 0, 85, 0.2);
+      }
+      const emptyRes: SnapshotItem = { node_id: node.id, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
+      resultMap.set(node.id, emptyRes);
+      return emptyRes;
+    }
+
+    // --- IKA.02 Komponen D: Tingkat Sertifikasi Tenaga Kerja ((D.1.1 + D.1.2) / D.2 * 100, target max 85%) ---
+    if (node.kode === 'IKA.02.D') {
+      const d11 = nodeByKode.get('IKA.02.D.1.1');
+      const d12 = nodeByKode.get('IKA.02.D.1.2');
+      const d2 = nodeByKode.get('IKA.02.D.2');
+      const v11 = d11 ? getRawLeafValue(d11) : null;
+      const v12 = d12 ? getRawLeafValue(d12) : null;
+      const v2 = d2 ? getRawLeafValue(d2) : null;
+      if (v2 && v2 > 0 && (v11 !== null || v12 !== null)) {
+        return makeRatioSnap((((v11 ?? 0) + (v12 ?? 0)) / v2) * 100, 0, 85, 0.2);
+      }
+      const emptyRes: SnapshotItem = { node_id: node.id, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
+      resultMap.set(node.id, emptyRes);
+      return emptyRes;
+    }
+
+    // --- IKA.03 Komponen A, B, D: FORMULA_RASIO (Skor / Jumlah Aspek * 100) ---
+    if (node.kode === 'IKA.03.A' || node.kode === 'IKA.03.B' || node.kode === 'IKA.03.D') {
+      const n1 = nodeByKode.get(`${node.kode}.1`);
+      const n2 = nodeByKode.get(`${node.kode}.2`);
+      const v1 = n1 ? getRawLeafValue(n1) : null;
+      const v2 = n2 ? getRawLeafValue(n2) : null;
+      const defBobot = node.kode === 'IKA.03.D' ? 0.1 : 0.3;
+      if (v2 && v2 > 0 && v1 !== null) {
+        return makeRatioSnap((v1 / v2) * 100, 0, 100, defBobot);
+      }
+      const emptyRes: SnapshotItem = { node_id: node.id, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
+      resultMap.set(node.id, emptyRes);
+      return emptyRes;
+    }
+
+    // --- IKA.03 Komponen C.1 - C.4: TURUNAN otomatis dari 4 skor komponen IKA.01 (A, B, C, D) (§2.2) ---
+    if (
+      node.kode === 'IKA.03.C.1' ||
+      node.kode === 'IKA.03.C.2' ||
+      node.kode === 'IKA.03.C.3' ||
+      node.kode === 'IKA.03.C.4'
+    ) {
+      const sourceKodeMap: Record<string, string> = {
+        'IKA.03.C.1': 'A',
+        'IKA.03.C.2': 'B',
+        'IKA.03.C.3': 'C',
+        'IKA.03.C.4': 'D',
+      };
+      const sourceNode = nodeByKode.get(sourceKodeMap[node.kode]);
+      const sourceSnap = sourceNode ? evaluateNode(sourceNode.id) : null;
+      if (sourceSnap && sourceSnap.skor_normalisasi !== null) {
+        const val = sourceSnap.skor_normalisasi;
+        const bobot = Number(node.bobot) || 0.25;
+        const res: SnapshotItem = {
+          node_id: node.id,
+          realisasi: val,
+          skor_normalisasi: val,
+          skor_terbobot: Math.round(val * bobot * 100) / 100,
+        };
+        resultMap.set(node.id, res);
+        return res;
+      }
+      const emptyRes: SnapshotItem = { node_id: node.id, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
+      resultMap.set(node.id, emptyRes);
+      return emptyRes;
+    }
+
+    // --- IKA.04 Komponen A: Kepuasan Peserta Didik (Jumlah Skor A.1 / Jumlah Responden A.2) ---
+    if (node.kode === 'IKA.04.A') {
+      const a1 = nodeByKode.get('IKA.04.A.1');
+      const a2 = nodeByKode.get('IKA.04.A.2');
+      const skorTotal = a1 ? getRawLeafValue(a1) : null;
+      const responden = a2 ? getRawLeafValue(a2) : null;
+      if (responden && responden > 0 && skorTotal !== null) {
+        const rataRata = skorTotal / responden;
+        // Jika rata-rata berada pada skala survei 0-4 (standar PPSDMPU), konversi ke persen 0-100
+        const realisasiPersen = rataRata <= 4 ? (rataRata / 4) * 100 : rataRata;
+        return makeRatioSnap(realisasiPersen, 0, 100, 0.25);
+      }
+      const emptyRes: SnapshotItem = { node_id: node.id, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
+      resultMap.set(node.id, emptyRes);
+      return emptyRes;
+    }
+
+    // --- IKA.04 Komponen C: Kelayakan Sarpras ((C.2.1 + C.2.2) / (C.1.1 + C.1.2) * 100) ---
+    if (node.kode === 'IKA.04.C') {
+      const c11 = nodeByKode.get('IKA.04.C.1.1');
+      const c12 = nodeByKode.get('IKA.04.C.1.2');
+      const c21 = nodeByKode.get('IKA.04.C.2.1');
+      const c22 = nodeByKode.get('IKA.04.C.2.2');
+      const v11 = c11 ? getRawLeafValue(c11) : null;
+      const v12 = c12 ? getRawLeafValue(c12) : null;
+      const v21 = c21 ? getRawLeafValue(c21) : null;
+      const v22 = c22 ? getRawLeafValue(c22) : null;
+      const totalSarpras = (v11 ?? 0) + (v12 ?? 0);
+      const totalLayak = (v21 ?? 0) + (v22 ?? 0);
+      if (totalSarpras > 0 && (v21 !== null || v22 !== null)) {
+        return makeRatioSnap((totalLayak / totalSarpras) * 100, 0, 100, 0.25);
+      }
+      const emptyRes: SnapshotItem = { node_id: node.id, realisasi: null, skor_normalisasi: null, skor_terbobot: null };
+      resultMap.set(node.id, emptyRes);
+      return emptyRes;
+    }
+
+    // Cek jika node ini adalah TURUNAN lintas-IKA (IKA.03.C bergantung pada IKA.01)
+    if (node.kode === 'IKA.03.C') {
+      const children = childrenMap.get(node.id) || [];
+      const childSnaps = children.map((c) => evaluateNode(c.id));
+      const validSnaps = childSnaps.filter((cs) => cs.skor_normalisasi !== null);
+      const sumWeighted = validSnaps.reduce((acc, cs) => acc + (cs.skor_terbobot || 0), 0);
+      const finalNormal = validSnaps.length > 0 ? Math.round(sumWeighted * 100) / 100 : null;
+      const bobot = Number(node.bobot) || 0.3;
+      const res: SnapshotItem = {
+        node_id: node.id,
+        realisasi: finalNormal,
+        skor_normalisasi: finalNormal,
+        skor_terbobot: finalNormal !== null ? Math.round(finalNormal * bobot * 100) / 100 : null,
       };
       resultMap.set(node.id, res);
       return res;
@@ -1219,8 +1427,11 @@ export function hitungAgregasiNasional(
       });
 
       const pooledSnap = pooledSnapMap.get(child.id);
+      // Untuk node TURUNAN lintas-IKA (seperti IKA.03.C), hasData mengikuti pooledSnap meskipun
+      // tidak ada input leaf langsung di bawah IKA.03.C (karena otomatis diturunkan dari IKA.01).
+      const isCrossIkaTurunan = child.kode === 'IKA.03.C';
       const hasData =
-        uptRawTotals.size > 0 &&
+        (uptRawTotals.size > 0 || isCrossIkaTurunan) &&
         pooledSnap !== undefined &&
         pooledSnap.skor_normalisasi !== null;
 

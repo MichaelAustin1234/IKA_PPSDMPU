@@ -10,7 +10,6 @@ import {
   KeyRound,
   ShieldAlert,
   User,
-  ArrowUpDown,
 } from 'lucide-react';
 import type { AuditLog, UserRole } from '@/lib/types';
 

@@ -429,6 +429,55 @@ describe('Unit Test Engine Perhitungan IKA (lib/ika/calculations.ts)', () => {
     expect(kompA.kontribusiUpt?.[0].uptKode).toBe('PPIC');
     expect((kompA.kontribusiUpt?.[0].kontribusiPersen || 0) > (kompA.kontribusiUpt?.[1].kontribusiPersen || 0)).toBe(true);
   });
+
+  // Test 25: Kalibrasi FORMULA_RASIO (IKA.04.A, IKA.04.C, IKA.02.C/D) & TURUNAN (IKA.03.C) sesuai Excel Capkin
+  it('25. Mengalibrasi formula rasio IKA.04.A, IKA.04.C, IKA.02.C/D dan turunan otomatis IKA.03.C dari IKA.01', () => {
+    const nodes = [
+      // IKA.04 (A Kepuasan + C Sarpras)
+      { id: 'ika4', parent_id: null, kode: 'IKA.04', nama: 'IKA 04', level: 'IKA' as const, bobot: 1, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      { id: 'k4a', parent_id: 'ika4', kode: 'IKA.04.A', nama: 'Kepuasan', level: 'KOMPONEN' as const, bobot: 0.5, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      { id: 'k4a1', parent_id: 'k4a', kode: 'IKA.04.A.1', nama: 'Jumlah Skor', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      { id: 'k4a2', parent_id: 'k4a', kode: 'IKA.04.A.2', nama: 'Jumlah Responden', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      { id: 'k4c', parent_id: 'ika4', kode: 'IKA.04.C', nama: 'Sarpras', level: 'KOMPONEN' as const, bobot: 0.5, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      { id: 'k4c11', parent_id: 'k4c', kode: 'IKA.04.C.1.1', nama: 'Utama', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      { id: 'k4c12', parent_id: 'k4c', kode: 'IKA.04.C.1.2', nama: 'Penunjang', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      { id: 'k4c21', parent_id: 'k4c', kode: 'IKA.04.C.2.1', nama: 'Utama Layak', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      { id: 'k4c22', parent_id: 'k4c', kode: 'IKA.04.C.2.2', nama: 'Penunjang Layak', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      // IKA.02.C (target max 85%)
+      { id: 'ika2', parent_id: null, kode: 'IKA.02', nama: 'IKA 02', level: 'IKA' as const, bobot: 1, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      { id: 'k2c', parent_id: 'ika2', kode: 'IKA.02.C', nama: 'Sertifikasi Pelatihan', level: 'KOMPONEN' as const, bobot: 1, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 85, max_ref_node_id: null, max_persen: null },
+      { id: 'k2c1', parent_id: 'k2c', kode: 'IKA.02.C.1', nama: 'Tersertifikasi', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      { id: 'k2c2', parent_id: 'k2c', kode: 'IKA.02.C.2', nama: 'Total Program', level: 'LEAF' as const, bobot: 0, tipe_input: 'ANGKA' as const, cap_100: false, min_nilai: 0, max_nilai: null, max_ref_node_id: null, max_persen: null },
+      // IKA.01 + IKA.03.C (Turunan)
+      { id: 'k1b', parent_id: null, kode: 'B', nama: 'Sertifikasi', level: 'KOMPONEN' as const, bobot: 0.2, tipe_input: 'ANGKA' as const, cap_100: true, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      { id: 'k3c', parent_id: null, kode: 'IKA.03.C', nama: 'Efektivitas', level: 'KOMPONEN' as const, bobot: 0.3, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+      { id: 'k3c2', parent_id: 'k3c', kode: 'IKA.03.C.2', nama: 'Turunan B', level: 'LEAF' as const, bobot: 0.25, tipe_input: 'TURUNAN' as const, cap_100: false, min_nilai: 0, max_nilai: 100, max_ref_node_id: null, max_persen: null },
+    ];
+
+    const inputMap = {
+      // IKA.04.A: Jumlah skor = 360, Responden = 100 -> rata-rata 3.60 / 4 * 100 = 90%
+      k4a1: { nilai_angka: 360, predikat_id: null },
+      k4a2: { nilai_angka: 100, predikat_id: null },
+      // IKA.04.C: Utama=150, Penunjang=100 (Total=250); Layak: 135 + 90 = 225 -> 225/250 * 100 = 90%
+      k4c11: { nilai_angka: 150, predikat_id: null },
+      k4c12: { nilai_angka: 100, predikat_id: null },
+      k4c21: { nilai_angka: 135, predikat_id: null },
+      k4c22: { nilai_angka: 90, predikat_id: null },
+      // IKA.02.C: 17 tersertifikasi / 20 total = 85% -> max 85 -> normalisasi = 100%
+      k2c1: { nilai_angka: 17, predikat_id: null },
+      k2c2: { nilai_angka: 20, predikat_id: null },
+      // IKA.01.B manual = 80 -> IKA.03.C.2 otomatis = 80 (terbobot 20)
+      k1b: { nilai_angka: 80, predikat_id: null },
+    };
+
+    const snaps = hitungSnapshotLaporan(nodes, inputMap, {});
+    expect(snaps.find((s) => s.node_id === 'k4a')?.skor_normalisasi).toBe(90);
+    expect(snaps.find((s) => s.node_id === 'k4c')?.skor_normalisasi).toBe(90);
+    expect(snaps.find((s) => s.node_id === 'ika4')?.skor_normalisasi).toBe(90);
+    expect(snaps.find((s) => s.node_id === 'k2c')?.skor_normalisasi).toBe(100);
+    expect(snaps.find((s) => s.node_id === 'k3c2')?.skor_normalisasi).toBe(80);
+    expect(snaps.find((s) => s.node_id === 'k3c')?.skor_normalisasi).toBe(20);
+  });
 });
 
 

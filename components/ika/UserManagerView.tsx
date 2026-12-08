@@ -22,8 +22,6 @@ import {
   Plus,
   Pencil,
   Trash2,
-  Mail,
-  User,
 } from 'lucide-react';
 import type { UserRole, Upt } from '@/lib/types';
 
